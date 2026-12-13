@@ -21,6 +21,7 @@ const dec = (x) => (x === null || x === undefined || x === "" ? "" : (Math.round
 
 /* ---------------- dati ---------------- */
 let store = { current: null, years: {} };
+const anniSalvati = new Set();
 let db = null, uid = null, saving = new Map(), dirty = new Set(), flushTimer = null, undo = null;
 
 function newYear(anno, from) {
@@ -39,7 +40,10 @@ function newYear(anno, from) {
 }
 const cur = () => store.years[store.current];
 
-function markDirty(key) { dirty.add(key); saveLocal(); clearTimeout(flushTimer); flushTimer = setTimeout(flush, 700); }
+function markDirty(key) {
+  /* il primo salvataggio di un mese porta con sé anche le impostazioni dell'anno */
+  const a = +key.slice(1, 5); if (key.length > 5 && !anniSalvati.has(a)) { anniSalvati.add(a); dirty.add("y" + a); }
+  dirty.add(key); saveLocal(); clearTimeout(flushTimer); flushTimer = setTimeout(flush, 700); }
 function markYear() { markDirty("y" + store.current); }
 function markMonth(m) { markDirty("y" + store.current + "m" + String(m).padStart(2, "0")); }
 function saveLocal() { try { localStorage.setItem(LS, JSON.stringify(store)); } catch (e) {} }
@@ -73,7 +77,7 @@ async function load() {
   if (db && uid) {
     try {
       const snap = await Promise.race([db.collection(`data/users/${uid}`).get(), new Promise((_, r) => setTimeout(() => r(new Error("timeout")), 10000))]);
-      const years = {}; let meta = null;
+      const years = {}, mancanti = new Set(); let meta = null;
       for (const doc of snap.docs) {
         const id = doc.id, v = JSON.parse(doc.data().json || "null");
         if (id === "meta") meta = v;
@@ -81,8 +85,16 @@ async function load() {
         else if (/^y\d{4}m\d\d$/.test(id)) { const a = +id.slice(1, 5); years[a] = years[a] || { mesi: {} }; years[a].mesi[+id.slice(6)] = v; }
       }
       if (Object.keys(years).length) {
-        for (const y of Object.values(years)) for (let m = 1; m <= 12; m++) y.mesi[m] = y.mesi[m] || { rientri: "Me", banca: null, giorni: {} };
+        for (const [a, y] of Object.entries(years)) {
+          /* anno salvato senza impostazioni (regole, codici, monte ore): si completano con i valori predefiniti */
+          const base = newYear(+a);
+          for (const k of ["params", "codes", "fest", "monte"]) if (!y[k]) { y[k] = base[k]; mancanti.add(+a); }
+          if (!y.anno) y.anno = +a;
+          y.params = Object.assign({}, base.params, y.params);
+          for (let m = 1; m <= 12; m++) y.mesi[m] = y.mesi[m] || { rientri: "Me", banca: null, giorni: {} };
+        }
         store = { current: meta?.current && years[meta.current] ? +meta.current : +Object.keys(years).sort().pop(), years };
+        for (const a of mancanti) dirty.add("y" + a);
       } else if (!snap.metadata?.fromCache && local && Object.keys(local.years || {}).length) {
         store = local; markAll();
       }
@@ -98,6 +110,7 @@ async function load() {
   }
   if (!store.current) { const a = new Date().getFullYear(); store.years[a] = newYear(a); store.current = a; store.nuovo = true; }
   route();
+  if (dirty.size) flush();
   if (window.PWA && !store.nuovo) {
     let last = 0; try { last = +localStorage.getItem(LS + ":backup") || 0; } catch (e) {}
     if (Date.now() - last > 30 * 864e5) note("I dati sono salvati solo su questo dispositivo: ogni tanto salva una copia.", false, [["Salva copia", () => act("backup")]]);
@@ -124,7 +137,7 @@ function route() {
   let v = "anno", m = 0;
   const i = MESI.findIndex((x) => x.toLowerCase() === h);
   if (i >= 0) { v = "mese"; m = i + 1; } else if (h === "monte-ore") v = "monte"; else if (h === "parametri") v = "param";
-  else if (!h) { const Y = E.calcYear(cur()); if (Y.months.some((r) => r.sum.compilato)) { v = "mese"; m = Y.meseRif; } }
+  else if (!h) { const Y = E.calcYear(cur()), t = oggi(); if (store.nuovo && !Y.months.some((r) => r.sum.compilato)) v = "anno"; else if (cur().anno === t.y) { v = "mese"; m = t.m; } else if (Y.months.some((r) => r.sum.compilato)) { v = "mese"; m = Y.meseRif; } }
   render(v, m);
 }
 window.addEventListener("hashchange", route);
@@ -150,6 +163,7 @@ function render(v, m) {
   else if (v === "monte") el.innerHTML = monteView(st, Y);
   else if (v === "param") el.innerHTML = paramView(st);
   else el.innerHTML = yearView(st, Y);
+  if (pannello) { if (v === "mese") disegnaPannello(true); else $("#dlg").close(); }
 }
 
 function emptyView() {
@@ -188,9 +202,12 @@ function stato(st, m, r) {
   const t = oggi(), key = st.anno * 10000 + m * 100 + r.d, now = t.y * 10000 + t.m * 100 + t.d;
   const futuro = key > now, today = key === now;
   const note = r.anomalie.filter((a) => !(futuro || today) || a !== "Nessuna timbratura/giustificativo");
-  const attn = !futuro && note.some((a) => !INFO(a) && !(today && /Uscita \d mancante/.test(a)));
+  const sapd = sapDiverso(st, m, r);
+  if (sapd) { const s = sapDi(st, m, r.d); note.push(`⚠ Diverso da SAP: SAP ${sgn(s[0] + s[1])}, calcolo ${sgn(r.sg)}`); }
+  const attn = !futuro && (sapd || note.some((a) => !INFO(a) && !(today && /Uscita \d mancante/.test(a))));
   const grave = note.some((a) => a.startsWith("⚠") || /mancante|Codice non/.test(a));
-  return { futuro, today, note, attn, grave };
+  const sv = sapDi(st, m, r.d);
+  return { futuro, today, note, attn, grave, sapd, sap: sv ? sv[0] + sv[1] : null };
 }
 let soloAttn = false, extraOn = null;
 function alertsOf(st, s, m) {
@@ -201,6 +218,26 @@ function alertsOf(st, s, m) {
   if (s.prr > 0) al.push(["i", `PNR da recuperare entro ${m < 12 ? MESI[m].toLowerCase() : "gennaio"}: ${hm(s.prr)}`]);
   return al.map(([k, a]) => `<li class="${k}">${esc(a)}</li>`).join("");
 }
+/* "Timbra ora": scrive l'ora attuale nella prima casella vuota di oggi (E1, U1, E2, U2, E3…) */
+const ORDINE = [["H", "entrata"], ["I", "uscita"], ["J", "rientro"], ["K", "uscita"], ["L", "rientro"], ["M", "uscita"], ["N", "rientro"], ["O", "uscita"]];
+function timbraBtn(i) {
+  const nx = ORDINE.find(([f]) => i[f] === undefined);
+  return nx ? `<button class="btn timbra" data-act="timbra"><span aria-hidden="true">⏱</span> Timbra ${nx[1]} adesso</button>` : "";
+}
+async function timbraOra() {
+  const t = oggi(), now = new Date(), min = now.getHours() * 60 + now.getMinutes();
+  let y = store.years[t.y];
+  if (!y) { await creaAnno(t.y); y = store.years[t.y]; if (!y) return; }
+  const mm = y.mesi[t.m], g = (mm.giorni[t.d] = mm.giorni[t.d] || {});
+  const nx = ORDINE.find(([f]) => g[f] === undefined);
+  if (!nx) { note("Oggi sono già piene tutte e 4 le coppie di entrata/uscita.", true); return; }
+  const last = ORDINE.slice().reverse().find(([f]) => g[f] !== undefined);
+  if (last && g[last[0]] > min) { note(`L'ultima timbratura di oggi (${hhmm(g[last[0]])}) è dopo l'ora attuale: controlla gli orari.`, true); return; }
+  g[nx[0]] = min; store.current = t.y; store.nuovo = false;
+  markDirty("y" + t.y + "m" + String(t.m).padStart(2, "0"));
+  if (location.hash !== "#" + slug(t.m)) location.hash = slug(t.m); else render("mese", t.m);
+  setTimeout(() => note(`Timbrata ${nx[1]} alle ${hhmm(min)}.`, false, [["Annulla", () => { delete g[nx[0]]; if (!Object.keys(g).length) delete mm.giorni[t.d]; markDirty("y" + t.y + "m" + String(t.m).padStart(2, "0")); note("Timbratura annullata."); route(); }]]), 0);
+}
 function oggiCard(st, mr, m) {
   const t = oggi(); if (t.y !== st.anno || t.m !== m) return "";
   const r = mr.days[t.d - 1], i = r.inp || {};
@@ -209,6 +246,7 @@ function oggiCard(st, mr, m) {
   if (r.giust) return `<div class="today">${head}<span class="big">${esc(r.D)}</span><span class="note">Giornata giustificata</span></div>`;
   const uscito = r.inp && [i.O, i.M, i.K, i.I].find((x) => x !== undefined && x !== null);
   return `<div class="today">${head}
+    ${timbraBtn(i)}
     <div class="ents"><label class="ent">Entrata <input class="tm" inputmode="numeric" maxlength="5" placeholder="--:--" data-d="${t.d}" data-f="H" value="${hhmm(i.H)}" aria-label="Entrata di oggi"></label>
     <label class="ent">Pausa <input class="tm" inputmode="numeric" maxlength="5" placeholder="--:--" data-d="${t.d}" data-f="I" value="${hhmm(i.I)}" aria-label="Uscita per la pausa pranzo"> – <input class="tm" inputmode="numeric" maxlength="5" placeholder="--:--" data-d="${t.d}" data-f="J" value="${hhmm(i.J)}" aria-label="Rientro dalla pausa pranzo"></label></div>
     <span class="sub">Uscita prevista</span><span class="big" id="kOggi">${r.uscitaPrevista !== null ? hhmm(r.uscitaPrevista) : "--:--"}</span>
@@ -218,7 +256,7 @@ function monthView(st, Y, m) {
   const mr = Y.months[m - 1], s = mr.sum, mm = st.mesi[m];
   const hasExtra = mr.days.some((r) => r.inp && ["L", "M", "N", "O"].some((f) => r.inp[f] !== undefined));
   const ext = extraOn === null ? hasExtra : extraOn;
-  const st8 = mr.days.map((r) => stato(st, m, r)), nAttn = st8.filter((x) => x.attn).length;
+  const st8 = mr.days.map((r) => stato(st, m, r)), nAttn = st8.filter((x) => x.attn).length, uso = usoCodici(st);
   const ex = ext ? CAMPI : CAMPI.slice(0, 4);
   return `
   <section class="hero">
@@ -238,9 +276,12 @@ function monthView(st, Y, m) {
     </div>
   </section>
   <ul class="alerts" id="alerts">${alertsOf(st, s, m)}</ul>
+  ${calHtml(st, mr, m, st8)}
   <div class="bar2">
+    ${oggi().y === st.anno && oggi().m === m ? '<button class="chip" data-act="vaioggi">Vai a oggi</button>' : ""}
+    <button class="chip" data-act="piugiorni">Codice su più giorni…</button>
     <button class="chip${soloAttn ? " on" : ""}" data-act="soloattn" id="kAttn" ${nAttn ? "" : "disabled"}><i class="dot"></i>${nAttn ? `${nAttn} ${nAttn === 1 ? "giorno" : "giorni"} da controllare` : "Nessun giorno da controllare"}</button>
-    <button class="chip${ext ? " on" : ""}" data-act="extra" aria-pressed="${ext}">${ext ? "Nascondi" : "Mostra"} entrate/uscite 3 e 4</button>
+    <button class="chip desk${ext ? " on" : ""}" data-act="extra" aria-pressed="${ext}">${ext ? "Nascondi" : "Mostra"} entrate/uscite 3 e 4</button>
     <button class="chip del" data-act="clearmonth">Cancella il mese</button>
     <span class="leg"><i class="sw attn"></i>da controllare <i class="sw tod"></i>oggi <i class="sw off"></i>non lavorativo</span>
   </div>
@@ -248,7 +289,8 @@ function monthView(st, Y, m) {
     <th class="g">Giorno</th><th>Cod.</th><th>Dalle</th><th>Alle</th>
     ${ex.map(([, l], i) => `<th data-x="${l}"${i === 0 ? ' class="grp"' : ""}>${l}</th>`).join("")}
     <th class="grp pvh">Uscita<br>prevista</th><th>Saldo</th><th class="anh">Note</th><th>Dovuto</th><th>Timbr.</th><th>Pausa</th><th>Buono<br>pasto</th><th>Rimb.<br>pasto</th>
-  </tr></thead><tbody>${mr.days.map((r, k) => dayRow(st, r, st8[k], ex)).join("")}</tbody></table></div>
+  </tr></thead><tbody>${mr.days.map((r, k) => dayRow(st, r, st8[k], ex, uso)).join("")}</tbody></table></div>
+  <div class="cardsday${soloAttn ? " solo" : ""}" id="kds">${cardsHtml(st, mr, m, st8)}</div>
   <p class="legend">Dovuto ${E.tm(st.params.DovutoMe)} nei giorni di rientro (${esc(mm.rientri)}), ${E.tm(s.dovNR)} negli altri. Orari: scrivi 8:57 oppure 0857. "Cod." vuoto: se c'è un ritardo l'app mette ADG da sola. Per una trasferta (MIS) con pasto rimborsato spunta "Rimb. pasto".</p>
   ${weeksHtml(s)}`;
 }
@@ -259,14 +301,12 @@ function noteSaldo(s, m) {
   return s.sal > 0 ? "Straordinario da autorizzare o liquidare" : "In pareggio";
 }
 function rowClass(r, x) { return [r.dov === 0 ? "off" : "", x.attn ? "attn" : "", x.grave ? "grave" : "", x.today ? "tod" : "", x.futuro ? "fut" : ""].filter(Boolean).join(" "); }
-function dayRow(st, r, x, ex) {
+function dayRow(st, r, x, ex, uso) {
   const i = r.inp || {};
-  const codes = st.codes.map((c) => `<option value="${esc(c.cod)}"${i.D === c.cod ? " selected" : ""}>${esc(c.cod)}</option>`).join("");
-  const unk = i.D && !st.codes.some((c) => c.cod === i.D) ? `<option selected>${esc(i.D)}</option>` : "";
   const t = (f) => `<input class="tm${i[f] !== undefined ? " v" : ""}" inputmode="numeric" maxlength="5" placeholder="--:--" data-d="${r.d}" data-f="${f}" value="${hhmm(i[f])}" aria-label="${f} giorno ${r.d}">`;
   const nasc = ex.length === 4 && ["L", "M", "N", "O"].some((f) => i[f] !== undefined);
   return `<tr id="r${r.d}" class="${rowClass(r, x)}"><td class="g"><b>${r.d}</b> ${r.ggNome}${r.rie && r.dov ? '<em title="giorno di rientro">R</em>' : ""}${nasc ? '<em class="x" title="ci sono entrate/uscite 3 e 4 nascoste">+E3</em>' : ""}${r.fest ? `<i>${esc(r.fest)}</i>` : ""}</td>
-  <td><select data-d="${r.d}" data-f="D" aria-label="Codice giorno ${r.d}"><option value="">${r.Dauto ? "auto" : "—"}</option>${codes}${unk}</select><div class="auto" id="a${r.d}">${r.Dauto ? "ADG" : ""}</div></td>
+  <td><select data-d="${r.d}" data-f="D" aria-label="Codice giorno ${r.d}">${codiceOpzioni(st, i.D, r.Dauto ? "auto" : "—", uso)}</select><div class="auto" id="a${r.d}">${r.Dauto ? "ADG" : ""}</div></td>
   <td>${t("F")}</td><td>${t("G")}</td>
   ${ex.map(([f], k) => `<td${k === 0 ? ' class="grp"' : ""}>${t(f)}</td>`).join("")}
   ${calcCells(r, x)}
@@ -276,7 +316,7 @@ function noteHtml(x) { return x.note.map((a) => `<span class="${INFO(a) ? "ni" :
 function calcCells(r, x) {
   const pv = r.uscitaPrevista !== null ? hhmm(r.uscitaPrevista) : "";
   return `<td class="grp" id="c${r.d}f">${pv ? `<span class="pv">${pv}</span>` : ""}</td>
-  <td id="c${r.d}d">${r.sg ? `<span class="sg ${r.sg < 0 ? "neg" : "pos"}">${sgn(r.sg)}</span>` : ""}</td>
+  <td id="c${r.d}d">${r.sg ? `<span class="sg ${r.sg < 0 ? "neg" : "pos"}">${sgn(r.sg)}</span>` : ""}${x && x.sap ? `<small class="sapm${x.sapd ? " ko" : ""}" title="Saldo SAP">SAP ${sgn(x.sap)}</small>` : ""}</td>
   <td class="an" id="c${r.d}g">${noteHtml(x)}</td>
   <td class="num" id="c${r.d}a">${r.dov ? hm(r.dov) : ""}</td><td class="num" id="c${r.d}c">${r.prest ? hm(r.prest) : ""}</td>
   <td class="num" id="c${r.d}b">${r.pausaShow !== null ? hm(r.pausaShow) : ""}</td>
@@ -306,6 +346,10 @@ function refreshMonth() {
   const ka = $("#kAttn"); ka.disabled = !nAttn && !soloAttn; ka.innerHTML = `<i class="dot"></i>${nAttn ? `${nAttn} ${nAttn === 1 ? "giorno" : "giorni"} da controllare` : "Nessun giorno da controllare"}`;
   const oc = document.querySelector(".today"); if (oc) { const tmp = document.createElement("div"); tmp.innerHTML = oggiCard(st, mr, m); const nu = tmp.firstElementChild; const inp = oc.querySelector("input"); if (inp && document.activeElement === inp) { $("#kOggi").textContent = nu.querySelector("#kOggi").textContent; $("#kOggiN").textContent = nu.querySelector("#kOggiN").textContent; } else oc.replaceWith(nu); }
   $("#alerts").innerHTML = alertsOf(st, s, m);
+  const st8 = mr.days.map((r) => stato(st, m, r));
+  const cal = document.querySelector(".cal"); if (cal) { const tmp = document.createElement("div"); tmp.innerHTML = calHtml(st, mr, m, st8); cal.replaceWith(tmp.firstElementChild); }
+  const kds = $("#kds"); if (kds) kds.innerHTML = cardsHtml(st, mr, m, st8);
+  if (pannello) disegnaPannello(false);
   renderTop(Y);
 }
 document.addEventListener("change", (ev) => {
@@ -363,7 +407,7 @@ document.addEventListener("keydown", (ev) => {
   const t = ev.target;
   if (ev.key !== "Enter" || !t.matches || !t.matches("input.tm")) return;
   ev.preventDefault();
-  const scope = t.closest("#days, .today, .figs, .pgrid") || document;
+  const scope = t.closest("#dlg, #days, .today, .figs, .pgrid") || document;
   const all = [...scope.querySelectorAll("input.tm")].filter((x) => x.offsetParent !== null);
   let i = all.indexOf(t), nx = all[i + (ev.shiftKey ? -1 : 1)];
   /* dalle timbrature si va all'entrata del giorno lavorativo successivo, saltando Dalle/Alle e i giorni non lavorativi */
@@ -373,6 +417,171 @@ document.addEventListener("keydown", (ev) => {
     nx = tr ? tr.querySelector('input[data-f="H"]') : null;
   }
   if (nx) { nx.focus(); nx.select(); } else t.blur();
+});
+
+/* tema: chiaro (predefinito), scuro o automatico come il dispositivo */
+const TEMI = { light: "☀︎ Chiaro", dark: "☾ Scuro", auto: "◐ Automatico" };
+function applicaTema(t) {
+  if (t === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+  const b = $("#tema"); if (b) b.textContent = TEMI[t];
+  try { localStorage.setItem("cartellino-tema", t); } catch (e) {}
+}
+(() => { let t = "light"; try { t = localStorage.getItem("cartellino-tema") || "light"; } catch (e) {} applicaTema(t); })();
+$("#tema").addEventListener("click", () => {
+  let t = "light"; try { t = localStorage.getItem("cartellino-tema") || "light"; } catch (e) {}
+  applicaTema(t === "light" ? "dark" : t === "dark" ? "auto" : "light");
+});
+
+/* ---------- codici con descrizione, i più usati in cima ---------- */
+function usoCodici(st) {
+  const n = {};
+  for (const mm of Object.values(st.mesi)) for (const g of Object.values(mm.giorni)) if (g.D) n[g.D] = (n[g.D] || 0) + 1;
+  return n;
+}
+function codiceOpzioni(st, sel, vuoto, uso) {
+  uso = uso || usoCodici(st);
+  const ord = st.codes.slice().sort((a, b) => a.cod.localeCompare(b.cod));
+  const top = ord.filter((c) => uso[c.cod]).sort((a, b) => uso[b.cod] - uso[a.cod]).slice(0, 6);
+  let fatto = false;
+  const o = (c) => { const s = !fatto && c.cod === sel; if (s) fatto = true; return `<option value="${esc(c.cod)}"${s ? " selected" : ""}>${esc(c.cod)} – ${esc(c.des)}</option>`; };
+  const unk = sel && !st.codes.some((c) => c.cod === sel) ? `<option selected>${esc(sel)}</option>` : "";
+  return `<option value="">${vuoto}</option>${unk}${top.length ? `<optgroup label="Più usati">${top.map(o).join("")}</optgroup><optgroup label="Tutti i codici">` : ""}${ord.map(o).join("")}${top.length ? "</optgroup>" : ""}`;
+}
+
+/* ---------- saldo SAP letto dal PDF ---------- */
+const sapDi = (st, m, d) => { const s = st.mesi[m].sap; return s && s[d] ? s[d] : null; };
+const sapDiverso = (st, m, r) => { const s = sapDi(st, m, r.d); return s ? s[0] + s[1] !== r.sg : false; };
+
+/* ---------- mini calendario ---------- */
+function calHtml(st, mr, m, st8) {
+  const primo = E.weekday(st.anno, m, 1);
+  const celle = [];
+  for (let k = 1; k < primo; k++) celle.push('<span class="cv"></span>');
+  mr.days.forEach((r, k) => {
+    const x = st8[k], c = [];
+    if (r.dov === 0) c.push("off"); else if (x.futuro) c.push("fut"); else if (x.attn) c.push("attn");
+    else if (r.giust) c.push("giu"); else if (r.sg < 0) c.push("neg"); else if (r.sg > 0) c.push("pos"); else if (r.inp && Object.keys(r.inp).length) c.push("ok");
+    if (x.today) c.push("tod");
+    const sub = r.dov === 0 ? (r.fest ? "fest." : "") : r.giust || (r.D && !r.Dauto && r.tipo !== "O" && r.tipo !== "P") ? esc(r.D) : !x.futuro && (r.sg || (r.inp && Object.keys(r.inp).length)) ? sgn(r.sg) : "";
+    celle.push(`<button class="cd ${c.join(" ")}" data-giorno="${r.d}" aria-label="${r.ggNome} ${r.d}${sub ? ", " + sub : ""}"><b>${r.d}</b><small>${sub}</small></button>`);
+  });
+  return `<section class="cal" aria-label="Calendario del mese"><div class="ch">${["Lu", "Ma", "Me", "Gi", "Ve", "Sa", "Do"].map((g) => `<span>${g}</span>`).join("")}</div><div class="cg" id="calg">${celle.join("")}</div></section>`;
+}
+
+/* ---------- schede dei giorni (telefono) ---------- */
+function cardsHtml(st, mr, m, st8) {
+  return mr.days.map((r, k) => {
+    const x = st8[k], i = r.inp || {};
+    const coppie = [["H", "I"], ["J", "K"], ["L", "M"], ["N", "O"]].filter(([a, b]) => i[a] !== undefined || i[b] !== undefined).map(([a, b]) => `${hhmm(i[a]) || "--:--"}–${hhmm(i[b]) || "--:--"}`);
+    const cod = r.D ? `<span class="kc">${esc(r.D)}${i.F !== undefined ? ` ${hhmm(i.F)}–${hhmm(i.G)}` : ""}</span>` : "";
+    const sap = sapDi(st, m, r.d), sapd = sapDiverso(st, m, r);
+    if (r.dov === 0 && !coppie.length && !r.D) return `<button class="kd off${x.today ? " tod" : ""}" data-giorno="${r.d}" id="k${r.d}"><span class="kh"><b>${r.d}</b> ${r.ggNome}${r.fest ? ` · ${esc(r.fest)}` : ""}</span></button>`;
+    return `<button class="kd ${rowClass(r, x)}" data-giorno="${r.d}" id="k${r.d}">
+      <span class="kh"><b>${r.d}</b> ${r.ggNome}${r.rie && r.dov ? ' <em>R</em>' : ""} ${cod}<span class="sp"></span>${r.sg ? `<span class="sg ${r.sg < 0 ? "neg" : "pos"}">${sgn(r.sg)}</span>` : ""}${r.buono ? ' <span class="bu">✔</span>' : ""}</span>
+      <span class="kt">${coppie.length ? coppie.join(" · ") : x.futuro ? "" : '<i>nessuna timbratura</i>'}${r.uscitaPrevista !== null ? ` <span class="pv">uscita ${hhmm(r.uscitaPrevista)}</span>` : ""}</span>
+      ${x.note.length || sapd ? `<span class="kn">${noteHtml(x)}${sapd ? `<span class="nw">SAP ${sgn(sap[0] + sap[1])}</span>` : ""}</span>` : ""}</button>`;
+  }).join("");
+}
+
+/* ---------- pannello del giorno ---------- */
+let pannello = 0;
+function apriGiorno(d) {
+  pannello = d;
+  const dl = $("#dlg"); dl.classList.add("giorno");
+  disegnaPannello(true);
+  dl.onclose = () => { pannello = 0; dl.classList.remove("giorno"); };
+  if (!dl.open) dl.showModal();
+}
+function disegnaPannello(tutto) {
+  const st = cur(), m = VIEW.m, d = pannello; if (!d || VIEW.v !== "mese") return;
+  const Y = E.calcYear(st), mr = Y.months[m - 1], r = mr.days[d - 1], x = stato(st, m, r), i = r.inp || {};
+  const nd = mr.days.length;
+  if (tutto) {
+    const t = (f, l) => `<label class="pf"><span>${l}</span><input class="tm${i[f] !== undefined ? " v" : ""}" inputmode="numeric" maxlength="5" placeholder="--:--" data-d="${d}" data-f="${f}" value="${hhmm(i[f])}" aria-label="${l} giorno ${d}"></label>`;
+    $("#dlgBody").innerHTML = `<div class="ph"><button class="btn nav" data-act="gprev" aria-label="Giorno precedente" ${d === 1 ? "disabled" : ""}>‹</button>
+      <h2>${["Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato", "Domenica"][r.gg - 1]} ${d} ${MESI[m - 1].toLowerCase()} ${st.anno}</h2>
+      <button class="btn nav" data-act="gnext" aria-label="Giorno successivo" ${d === nd ? "disabled" : ""}>›</button></div>
+      <p class="muted">${r.dov ? `Dovuto ${hm(r.dov)}${r.rie ? " · giorno di rientro" : ""}` : "Giornata non lavorativa"}${r.fest ? ` · ${esc(r.fest)}` : ""}</p>
+      ${x.today && r.dov && !r.giust ? timbraBtn(i) : ""}
+      <div class="pgrid2"><div class="pblock"><h3>Timbrature</h3><div class="pts">${t("H", "Entrata 1")}${t("I", "Uscita 1")}${t("J", "Entrata 2")}${t("K", "Uscita 2")}${t("L", "Entrata 3")}${t("M", "Uscita 3")}${t("N", "Entrata 4")}${t("O", "Uscita 4")}</div></div>
+      <div class="pblock"><h3>Giustificativo</h3><label class="pf w"><span>Codice</span><select data-d="${d}" data-f="D" aria-label="Codice giorno ${d}">${codiceOpzioni(st, i.D, r.Dauto ? "nessuno (ADG automatico)" : "nessuno")}</select></label>
+      <div class="pts">${t("F", "Dalle")}${t("G", "Alle")}</div>
+      <label class="chk"><input type="checkbox" data-d="${d}" data-f="P"${i.P ? " checked" : ""}> Pasto rimborsato (trasferta)</label></div></div>
+      <div id="pnRes"></div>`;
+    $("#dlgFoot").innerHTML = `<button class="btn pri" data-act="gchiudi">Fatto</button>`;
+  }
+  const sap = sapDi(st, m, d);
+  const riga = (l, v, cls) => `<tr class="${cls || ""}"><td>${l}</td><td>${v}</td></tr>`;
+  const spieg = [];
+  if (r.giust) spieg.push(riga(`Giornata giustificata (${esc(r.D)})`, "saldo 0.00"));
+  else if (r.dov || r.prest) {
+    spieg.push(riga(r.rie ? `Dovuto: mattina ${hm(r.mdov)} + pomeriggio ${hm(r.pdov)}` : "Dovuto", hm(r.dov)));
+    spieg.push(riga(r.p ? "Lavorato fino alla pausa" : "Lavorato (senza pausa)", hm(r.matt)));
+    if (r.perm) spieg.push(riga(`+ ${esc(r.D)} (permesso o servizio)`, hm(r.perm)));
+    if (r.adgt) spieg.push(riga("+ ADG (ritardo da giustificare)", hm(r.adgt)));
+    if (r.tipo === "P" && r.ovl) spieg.push(riga("− PNR sovrapposto alle timbrature", hm(r.ovl)));
+    spieg.push(riga("= Accreditato la mattina", hm(r.macc), "sub"));
+    spieg.push(riga(`Saldo mattina (${hm(r.macc)} − ${hm(r.mdov)})`, sgn(r.sm), r.sm < 0 ? "neg" : "pos"));
+    if (r.pom || r.pdov || r.defp) {
+      spieg.push(riga("Lavorato dopo la pausa", hm(r.pom)));
+      if (r.defp) spieg.push(riga("− Pausa integrata fino a " + E.tm(st.params.PausaMin), hm(r.defp)));
+      if (r.pdov) spieg.push(riga("− Dovuto pomeriggio", hm(r.pdov)));
+      spieg.push(riga("Saldo pomeriggio", sgn(r.sp), r.sp < 0 ? "neg" : "pos"));
+    }
+    if (r.t15) spieg.push(riga(`Non accreditato: lavoro senza pausa dopo le ${E.tm(st.params.LimiteNoPausa)}`, hm(r.t15), "warn"));
+    spieg.push(riga("Saldo del giorno", `<b>${sgn(r.sg)}</b>`, "tot " + (r.sg < 0 ? "neg" : "pos")));
+  }
+  const sapHtml = sap ? `<div class="sapc ${sap[0] + sap[1] === r.sg ? "ok" : "ko"}"><b>SAP:</b> mattina ${sgn(sap[0])} · pomeriggio ${sgn(sap[1])} · totale ${sgn(sap[0] + sap[1])} — ${sap[0] + sap[1] === r.sg ? "uguale al calcolo" : `differenza ${sgn(r.sg - sap[0] - sap[1])}`}</div>` : "";
+  $("#pnRes").innerHTML = `<div class="pres"><div><span>Uscita prevista</span><b class="pvb">${r.uscitaPrevista !== null ? hhmm(r.uscitaPrevista) : "—"}</b></div>
+    <div><span>Saldo</span><b class="${r.sg < 0 ? "neg" : ""}">${r.sg ? sgn(r.sg) : "0.00"}</b></div><div><span>Buono pasto</span><b>${r.buono ? "Sì" : "No"}</b></div></div>
+    ${x.note.length ? `<div class="pnote${x.attn ? " attn" : ""}">${noteHtml(x)}</div>` : ""}${sapHtml}
+    ${spieg.length ? `<details class="spieg"${tutto ? "" : " open"}><summary>Come è calcolato il saldo</summary><table>${spieg.join("")}</table></details>` : ""}`;
+  if (!tutto) { const tb = $("#dlgBody .timbra"); if (tb) { const nu = document.createElement("div"); nu.innerHTML = timbraBtn(i); tb.replaceWith(nu.firstElementChild || document.createTextNode("")); } }
+}
+
+/* ---------- codice su più giorni (ferie ecc.) ---------- */
+async function codicePiuGiorni() {
+  const st = cur(), m = VIEW.v === "mese" ? VIEW.m : oggi().m, a = st.anno;
+  const iso = (mm, d) => `${a}-${String(mm).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  const ok = await dialog(`<h2>Codice su più giorni</h2><p class="muted">Per esempio ferie dal 22 al 31: il codice va in tutti i giorni lavorativi del periodo, saltando sabati, domeniche e festivi.</p>
+    <div class="pgrid2"><label class="pf w"><span>Codice</span><select id="bkCod">${codiceOpzioni(st, "FER", "scegli…")}</select></label>
+    <label class="pf"><span>Dal</span><input type="date" id="bkDa" min="${a}-01-01" max="${a}-12-31" value="${iso(m, 1)}"></label>
+    <label class="pf"><span>Al</span><input type="date" id="bkA" min="${a}-01-01" max="${a}-12-31" value="${iso(m, 1)}"></label></div>
+    <label class="chk"><input type="checkbox" id="bkSost"> Sostituisci anche i giorni che hanno già timbrature o codici</label>`, [["Annulla", null], ["Applica", true, true]]);
+  if (!ok) return;
+  const cod = $("#bkCod").value, da = $("#bkDa").value, al = $("#bkA").value, sost = $("#bkSost").checked;
+  if (!cod || !da || !al || al < da) { note("Scegli il codice e un periodo valido (il giorno finale non può essere prima di quello iniziale).", true); return; }
+  const prima = clone(st), Y = E.calcYear(st), mesi = new Set(); let n = 0, saltati = 0;
+  for (let dt = new Date(da + "T12:00:00"); dt <= new Date(al + "T12:00:00"); dt.setDate(dt.getDate() + 1)) {
+    if (dt.getFullYear() !== a) continue;
+    const mm = dt.getMonth() + 1, d = dt.getDate(), r = Y.months[mm - 1].days[d - 1];
+    if (!r || r.dov === 0) continue;
+    const g = st.mesi[mm].giorni[d] || {};
+    if (!sost && Object.keys(g).length) { saltati++; continue; }
+    st.mesi[mm].giorni[d] = { D: cod }; mesi.add(mm); n++;
+  }
+  for (const mm of mesi) markMonth(mm);
+  render(VIEW.v, VIEW.m);
+  conAnnulla(`${cod} inserito in ${n} ${n === 1 ? "giorno lavorativo" : "giorni lavorativi"}${saltati ? `; ${saltati} ${saltati === 1 ? "giorno saltato perché aveva" : "giorni saltati perché avevano"} già dati` : ""}.`, a, prima, [...mesi]);
+}
+
+/* ---------- vai a oggi ---------- */
+function vaiOggi() {
+  const t = oggi();
+  if (!store.years[t.y]) { note(`L'anno ${t.y} non è ancora stato creato: sceglilo dal menu dell'anno.`, true); return; }
+  if (store.current !== t.y) { store.current = t.y; saveLocal(); }
+  if (VIEW.v !== "mese" || VIEW.m !== t.m || $("#anno").value != t.y) { location.hash = slug(t.m); route(); }
+  setTimeout(() => {
+    const el = [...document.querySelectorAll(`#r${t.d}, #k${t.d}`)].find((e) => e.offsetParent !== null);
+    if (el) { el.scrollIntoView({ block: "center", behavior: "smooth" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1600); }
+  }, 60);
+}
+document.addEventListener("click", (ev) => {
+  if (ev.target.closest("#dlg")) return;
+  const g = ev.target.closest("[data-giorno]");
+  if (g && VIEW.v === "mese") { apriGiorno(+g.dataset.giorno); return; }
+  const td = ev.target.closest("#days td.g");
+  if (td && VIEW.v === "mese") apriGiorno(+td.parentElement.id.slice(1));
 });
 
 /* ---------------- vista anno ---------------- */
@@ -460,7 +669,7 @@ $("#pdf").addEventListener("change", async (ev) => {
     try {
       const lines = await SAP.pdfLines(window.pdfjsLib, new Uint8Array(await f.arrayBuffer()));
       const codici = cur().codes.map((c) => c.cod);
-      res.push({ name: f.name, r: SAP.parseSap(lines.join("\n"), codici) });
+      res.push({ name: f.name, r: SAP.parseSap(lines.join("\n"), codici), sd: SAP.sapSaldi(lines.righe) });
     } catch (e) { res.push({ name: f.name, err: String(e.message || e) }); }
   }
   note("");
@@ -484,6 +693,7 @@ $("#pdf").addEventListener("change", async (ev) => {
     const r = x.r; let y = store.years[r.anno];
     if (!y) { const prev = store.years[r.anno - 1]; y = store.years[r.anno] = newYear(r.anno, prev); markDirty("y" + r.anno); }
     const mm = y.mesi[r.mese]; undo.push({ anno: r.anno, m: r.mese, data: clone(mm) });
+    if (x.sd && Object.keys(x.sd).length) mm.sap = Object.fromEntries(Object.entries(x.sd).map(([d, v]) => [d, [v.m, v.p]]));
     for (const [d, v] of Object.entries(r.days)) {
       if (!v.visto) continue;
       const g = mm.giorni[d] || {};
@@ -520,7 +730,7 @@ async function cancellaMese(m) {
   const ok = await dialog(`<h2>Cancellare ${MESI[m - 1].toLowerCase()} ${st.anno}?</h2><p>Vengono cancellati timbrature, codici e orari dalle/alle di ${n} ${n === 1 ? "giorno" : "giorni"}${mm.banca ? " e le ore in banca ore del mese" : ""}.</p><p class="muted">Restano i giorni di rientro, i parametri e il monte ore. Potrai annullare subito dopo.</p>`, [["Annulla", null], ["Cancella il mese", true, true]]);
   if (!ok) return;
   const prima = clone(st);
-  mm.giorni = {}; mm.banca = null; markMonth(m); render("mese", m);
+  mm.giorni = {}; mm.banca = null; delete mm.sap; markMonth(m); render("mese", m);
   conAnnulla(`${MESI[m - 1]} ${st.anno} cancellato.`, st.anno, prima, [m]);
 }
 async function cancellaAnno() {
@@ -533,7 +743,7 @@ async function cancellaAnno() {
   if (r !== "go") return;
   const tipo = document.querySelector('input[name="ca"]:checked')?.value || "mesi";
   const prima = clone(st), mesi = [...Array(12)].map((_, i) => i + 1);
-  if (tipo === "mesi") { for (const m of mesi) { st.mesi[m].giorni = {}; st.mesi[m].banca = null; markMonth(m); } }
+  if (tipo === "mesi") { for (const m of mesi) { st.mesi[m].giorni = {}; st.mesi[m].banca = null; delete st.mesi[m].sap; markMonth(m); } }
   else if (Object.keys(store.years).length > 1) {
     delete store.years[a]; store.current = Math.max(...Object.keys(store.years).map(Number));
     if (db && uid) for (const k of ["y" + a, ...mesi.map((m) => "y" + a + "m" + String(m).padStart(2, "0"))]) { dirty.delete(k); try { await db.doc(`data/users/${uid}/${k}`).delete(); } catch (e) {} }
@@ -547,7 +757,12 @@ async function cancellaAnno() {
 async function act(v) {
   if (v === "clearmonth") { if (VIEW.v === "mese") cancellaMese(VIEW.m); else note("Apri prima il mese da cancellare, poi scegli di nuovo «Cancella i dati del mese».", true); return; }
   if (v === "clearyear") { cancellaAnno(); return; }
-  if (v === "soloattn") { soloAttn = !soloAttn; $("#days").classList.toggle("solo", soloAttn); $("#kAttn").classList.toggle("on", soloAttn); return; }
+  if (v === "timbra") { timbraOra(); return; }
+  if (v === "vaioggi") { vaiOggi(); return; }
+  if (v === "piugiorni") { codicePiuGiorni(); return; }
+  if (v === "gprev" || v === "gnext") { const nd = pannello + (v === "gprev" ? -1 : 1); if (nd >= 1 && nd <= E.daysInMonth(cur().anno, VIEW.m)) { pannello = nd; disegnaPannello(true); } return; }
+  if (v === "gchiudi") { $("#dlg").close(); render("mese", VIEW.m); return; }
+  if (v === "soloattn") { soloAttn = !soloAttn; $("#days").classList.toggle("solo", soloAttn); $("#kds").classList.toggle("solo", soloAttn); $("#kAttn").classList.toggle("on", soloAttn); return; }
   if (v === "extra") { extraOn = !$("#days").querySelector('th[data-x="E3"]'); render("mese", VIEW.m); return; }
   if (v === "rieall") { const box = document.querySelector('[data-rie="all-p"]'), st = cur(), val = readPicker(box); if (!val) { note("Scegli il secondo giorno di rientro.", true); return; } const from = +$("#rieDa").value; for (let k = from; k <= 12; k++) { st.mesi[k].rientri = val; markMonth(k); } render("anno", 0); note(`Giorni di rientro "${val}" applicati da ${MESI[from - 1].toLowerCase()} a dicembre ${st.anno}.`); }
   else if (v === "xlsx") $("#xlsxIn").click();

@@ -67,6 +67,7 @@ main{padding:0 max(3vw,14px) 60px;max-width:1500px;margin:0 auto}
 .today .big{color:var(--pri)}
 .today .sub{font-size:13px;color:var(--soft);margin-top:2px}
 .today .note{color:var(--soft)}
+.today .timbra{align-self:flex-start;min-height:48px;font-size:17px;background:var(--slab);color:#fff;border-color:var(--slab);margin:4px 0 6px}
 .today .ents{display:flex;flex-wrap:wrap;gap:8px 16px}.today .ent{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600}
 .today .ent input{width:72px;min-height:38px;border-radius:8px;border:0;background:var(--pri-bg);color:var(--pri);text-align:center;font-size:18px;font-weight:700}
 .today .ent input::placeholder{color:var(--pri);opacity:.5}
@@ -74,7 +75,7 @@ main{padding:0 max(3vw,14px) 60px;max-width:1500px;margin:0 auto}
 .figs div{background:var(--surf);padding:11px 14px}
 .figs b{display:block;font-size:22px;font-weight:800;line-height:1.2;font-variant-numeric:tabular-nums}
 .figs span{font-size:13px;color:var(--soft)}
-.figs .wide{grid-column:span 2}.figs .wide>span:first-child{display:block;margin-bottom:4px}
+.figs .wide{grid-column:span 2}.figs .wide:last-child{grid-column:1/-1}.figs .wide>span:first-child{display:block;margin-bottom:4px}
 .figs input{text-align:left;width:100%;max-width:160px;min-height:38px;border:1px solid var(--line);border-radius:8px;background:var(--surf);padding:0 8px;font-size:16px}
 @media(max-width:560px){.figs{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .rie{display:inline-flex;gap:6px;flex-wrap:wrap}.rie select,.rieall select{min-height:38px;border:1px solid var(--line);border-radius:8px;background:var(--surf);padding:0 8px;font-size:15px;width:auto!important}
@@ -177,6 +178,64 @@ dialog h2{margin:0 0 8px;font-size:22px}
 dialog .foot{display:flex;gap:10px;justify-content:flex-end;padding:14px 22px;border-top:1px solid var(--line);flex-wrap:wrap}
 dialog ul{padding-left:18px;margin:8px 0;font-size:15px}
 dialog .scroll{max-height:50vh;overflow:auto}
+
+/* calendario del mese */
+.cal{margin-top:14px;background:var(--surf);border:1px solid var(--line);border-radius:14px;padding:10px 12px;box-shadow:var(--shadow);max-width:560px}
+.cal .ch,.cal .cg{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.cal .ch span{font-size:12px;color:var(--soft);text-align:center;font-weight:700}
+.cd{border:0;border-radius:8px;min-height:46px;background:var(--panel);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:2px;font-size:13px;line-height:1.15}
+.cd b{font-size:15px}.cd small{font-size:11px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.cd.off{background:transparent;color:var(--soft)}.cd.fut{background:transparent;border:1px dashed var(--line)}
+.cd.pos{background:var(--grn-bg);color:var(--grn)}.cd.neg{background:var(--red-bg);color:var(--red)}
+.cd.attn{background:var(--attn);box-shadow:inset 0 -3px var(--attn-b);color:light-dark(#6b5400,#f3d36b)}
+.cd.giu{background:var(--pri-bg);color:var(--pri)}.cd.ok{background:var(--panel)}
+.cd.tod{outline:2px solid var(--pri);outline-offset:1px}
+.cd:hover{filter:brightness(.96)}
+.cv{min-height:0}
+/* schede dei giorni (telefono) */
+.cardsday{display:none;gap:8px;margin-top:10px}
+.kd{display:flex;flex-direction:column;gap:4px;text-align:left;background:var(--surf);border:1px solid var(--line);border-radius:12px;padding:10px 12px;width:100%;font-size:15px}
+.kd .kh{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.kd .kh b{font-size:18px}.kd .sp{flex:1}
+.kd em{font-style:normal;font-size:11px;font-weight:800;background:var(--pri-bg);color:var(--pri);border-radius:4px;padding:0 4px}
+.kd .kc{font-size:13px;font-weight:700;background:var(--panel);border-radius:6px;padding:1px 6px}
+.kd .kt{font-variant-numeric:tabular-nums;font-weight:600}.kd .kt i{color:var(--soft);font-weight:400}
+.kd .pv{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:6px;background:var(--pri-bg);color:var(--pri);font-weight:800}
+.kd .sg{padding:2px 8px;border-radius:7px;font-weight:800}.kd .sg.neg{background:var(--red-bg);color:var(--red)}.kd .sg.pos{background:var(--grn-bg);color:var(--grn)}
+.kd .bu{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--grn-bg);color:var(--grn);font-weight:800;font-size:12px}
+.kd .kn{font-size:13px}.kd .kn span{display:block}.kd .kn .nw{color:var(--red);font-weight:600}.kd .kn .na{color:light-dark(#6b5400,#f3d36b);font-weight:600}.kd .kn .ni{color:var(--soft)}
+.kd.off{background:transparent;border-style:dashed;color:var(--soft);padding:6px 12px}
+.kd.attn{background:var(--attn);border-color:var(--attn-b);box-shadow:inset 4px 0 var(--attn-b)}
+.kd.tod{border:2px solid var(--pri)}
+.cardsday.solo .kd:not(.attn){display:none}
+.flash{animation:flash 1.6s ease}
+@keyframes flash{0%,40%{box-shadow:0 0 0 4px var(--pri)}100%{box-shadow:none}}
+@media(max-width:700px){.tw{display:none}.cardsday{display:grid}.chip.desk,.leg{display:none}.cal{max-width:none}}
+/* pannello del giorno */
+dialog.giorno{max-width:min(820px,96vw)}
+.ph{display:flex;align-items:center;gap:10px}.ph h2{flex:1;text-align:center;margin:0;font-size:20px}
+.btn.nav{min-width:44px;font-size:22px;line-height:1;padding:0}
+.pgrid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:10px}
+.pblock{background:var(--panel);border-radius:12px;padding:10px 12px}.pblock h3{margin:0 0 6px;font-size:14px;color:var(--soft)}
+.pts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.pf{display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--soft);font-weight:600}
+.pf input,.pf select{min-height:44px;border:1px solid var(--line);border-radius:9px;background:var(--surf);color:var(--ink);font-size:18px;padding:0 10px;font-weight:700;width:100%}
+.pf input.tm{text-align:center;font-variant-numeric:tabular-nums}.pf select{font-size:15px;font-weight:600}
+.pf.w{margin-bottom:8px}
+.chk{display:flex;gap:8px;align-items:center;font-size:14px;margin-top:8px}
+.chk input{width:20px;height:20px}
+.pres{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.pres div{background:var(--panel);border-radius:10px;padding:8px 10px}.pres span{display:block;font-size:12px;color:var(--soft)}
+.pres b{font-size:22px;font-variant-numeric:tabular-nums}.pres .pvb{color:var(--pri)}.pres .neg{color:var(--red)}
+.pnote{margin-top:8px;font-size:14px;padding:8px 10px;border-radius:10px;background:var(--panel)}.pnote.attn{background:var(--attn)}
+.pnote span{display:block}.pnote .nw{color:var(--red);font-weight:600}.pnote .na{color:light-dark(#6b5400,#f3d36b);font-weight:600}.pnote .ni{color:var(--soft)}
+.sapc{margin-top:8px;padding:8px 10px;border-radius:10px;font-size:14px}.sapc.ok{background:var(--grn-bg)}.sapc.ko{background:var(--red-bg);color:var(--red)}
+.spieg{margin-top:10px}.spieg summary{cursor:pointer;font-weight:700;color:var(--pri)}
+.spieg table{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}
+.spieg td{padding:5px 4px;border-bottom:1px solid var(--line)}.spieg td:last-child{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.spieg tr.sub td{font-weight:700}.spieg tr.neg td:last-child{color:var(--red);font-weight:700}.spieg tr.pos td:last-child{color:var(--grn);font-weight:700}
+.spieg tr.warn td{color:var(--red)}.spieg tr.tot td{border-top:2px solid var(--ink);font-size:16px}
+.days td.g{cursor:pointer}.days td.g:hover b{text-decoration:underline}
+.days .sapm{display:block;font-size:11px;color:var(--soft);margin-top:2px}.days .sapm.ko{color:var(--red);font-weight:700}
 </style>
 </head>
 <body>
@@ -188,6 +247,7 @@ dialog .scroll{max-height:50vh;overflow:auto}
       <select id="anno" class="btn" aria-label="Anno"></select>
       <label class="btn pri" for="pdf" style="display:inline-flex;align-items:center">Carica PDF SAP</label>
       <input id="pdf" type="file" accept="application/pdf" multiple hidden>
+      <button id="tema" class="btn" type="button" aria-label="Tema chiaro o scuro" title="Tema chiaro / scuro / automatico">☀︎ Chiaro</button>
       <select id="altro" class="btn" aria-label="Altre azioni">
         <option value="">Altro…</option>
         <option value="xlsx">Importa dal file Excel</option>
@@ -218,6 +278,7 @@ dialog .scroll{max-height:50vh;overflow:auto}
 <script src="lib/pdf.min.js"></script>
 <script src="lib/pdf.worker.min.js"></script>
 <script src="lib/xlsx.full.min.js"></script>
+<script>(function(){var t="light";try{t=localStorage.getItem("cartellino-tema")||"light"}catch(e){}if(t!=="auto")document.documentElement.dataset.theme=t;})();</script>
 <script>window.PWA = true; if ("serviceWorker" in navigator && location.protocol !== "file:") addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));</script>
 <script src="defaults.js"></script>
 <script src="engine.js"></script>

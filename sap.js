@@ -9,7 +9,7 @@
   /* testo del PDF riga per riga (gli elementi con la stessa altezza formano una riga) */
   async function pdfLines(pdfjsLib, data) {
     const doc = await pdfjsLib.getDocument({ data }).promise;
-    const lines = [];
+    const lines = [], righe = [];
     for (let p = 1; p <= doc.numPages; p++) {
       const page = await doc.getPage(p);
       const tc = await page.getTextContent();
@@ -19,11 +19,12 @@
         const x = it.transform[4], y = it.transform[5];
         let row = rows.find((r) => Math.abs(r.y - y) < 2.5);
         if (!row) { row = { y, items: [] }; rows.push(row); }
-        row.items.push({ x, s: it.str });
+        row.items.push({ x, s: it.str, w: it.width || 0 });
       }
       rows.sort((a, b) => b.y - a.y);
-      for (const r of rows) lines.push(r.items.sort((a, b) => a.x - b.x).map((i) => i.s).join(" "));
+      for (const r of rows) { r.items.sort((a, b) => a.x - b.x); lines.push(r.items.map((i) => i.s).join(" ")); righe.push(r.items); }
     }
+    lines.righe = righe;
     return lines;
   }
 
@@ -76,6 +77,32 @@
     return { mese, anno, days, ignoti: [...ignoti], residuo, colonne };
   }
 
-  const api = { pdfLines, parseSap, toMin, isOra };
+  /* saldi del cartellino SAP giorno per giorno (colonne "Presenza matt." e "Presenza pom." e Ticket), letti per posizione */
+  function sapSaldi(righe) {
+    const col = {}, cx = (i) => i.x + i.w / 2, out = {};
+    const hm = (v) => { const n = v.startsWith("-"), [h, m] = v.replace("-", "").split("."); return (n ? -1 : 1) * (+h * 60 + +m); };
+    for (const r of righe || []) {
+      for (const i of r) {
+        const t = i.s.trim().toLowerCase();
+        if (t === "teoriche") col.teo = cx(i); else if (t === "effettive") col.eff = cx(i); else if (t === "assenza") col.ass = cx(i);
+        else if (t === "matt.") col.m = cx(i); else if (t === "pom.") col.p = cx(i); else if (t === "ticket") col.t = cx(i); else if (t === "30%-50%") col.str = cx(i);
+      }
+      if (col.m === undefined || col.p === undefined) continue;
+      const g = r[0] && /^\d{2}$/.test(r[0].s.trim()) ? +r[0].s : 0;
+      if (!g || g > 31) continue;
+      const rec = {};
+      for (const i of r.slice(1)) {
+        const v = i.s.trim();
+        if (!/^-?\d+\.\d{2}$/.test(v) && !(/^\d$/.test(v) && col.t !== undefined)) continue;
+        let best = null, dist = 1e9;
+        for (const [k, x] of Object.entries(col)) { const dd = Math.abs(cx(i) - x); if (dd < dist) { dist = dd; best = k; } }
+        if (best === "m" || best === "p") rec[best] = hm(v); else if (best === "t" && /^\d$/.test(v)) rec.t = +v;
+      }
+      if (out[g] === undefined) out[g] = { m: rec.m ?? 0, p: rec.p ?? 0, t: rec.t ?? 0 };
+    }
+    return out;
+  }
+
+  const api = { pdfLines, parseSap, sapSaldi, toMin, isOra };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Sap = api;
 })(typeof window !== "undefined" ? window : globalThis);
