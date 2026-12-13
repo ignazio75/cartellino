@@ -1,0 +1,262 @@
+/* Motore di calcolo del cartellino presenze (stesse regole del file Excel v2.1.6).
+   Tutti gli orari sono in minuti dalla mezzanotte; durate in minuti. */
+(function (root) {
+  "use strict";
+  const GG = ["Lu", "Ma", "Me", "Gi", "Ve", "Sa", "Do"];
+  const MESI = ["Gennaio", "Febbraio", "Marzo", "Aprile", "Maggio", "Giugno", "Luglio", "Agosto", "Settembre", "Ottobre", "Novembre", "Dicembre"];
+  const has = (x) => x !== undefined && x !== null && x !== "";
+  const N = (x) => (has(x) ? x : 0);
+  const max = Math.max, min = Math.min;
+  const r2 = (x) => Math.round((x + Number.EPSILON) * 100) / 100;
+
+  function easter(y) {
+    const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4;
+    const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+    const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+    const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
+    return new Date(Date.UTC(y, month - 1, day));
+  }
+  function daysInMonth(y, m) { return new Date(Date.UTC(y, m, 0)).getUTCDate(); }
+  function weekday(y, m, d) { const w = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); return w === 0 ? 7 : w; } // Lu=1..Do=7
+
+  function festivita(st, y, m, d) {
+    for (const f of st.fest) if (+f.m === m && +f.d === d) return f.nome;
+    const e = easter(y); e.setUTCDate(e.getUTCDate() + 1);
+    if (e.getUTCMonth() + 1 === m && e.getUTCDate() === d) return "PASQUETTA";
+    return "";
+  }
+  function codeInfo(st, cod) { return st.codes.find((c) => c.cod === cod); }
+  function nRientri(s) { return ["Lu", "Ma", "Me", "Gi", "Ve"].filter((g) => (s || "").toLowerCase().includes(g.toLowerCase())).length; }
+  function dovutoNoRientro(P, rientri) {
+    const nr = min(4, nRientri(rientri));
+    return Math.round((4 * P.DovutoStd + P.DovutoMe - nr * P.DovutoMe) / (5 - nr));
+  }
+  const inList = (s, gg) => has(s) && String(s).toLowerCase().includes(GG[gg - 1].toLowerCase());
+
+  /* calcolo di un giorno */
+  function calcDay(st, y, m, d, inp, ctx) {
+    const P = st.params;
+    inp = inp || {};
+    const H = inp.H, I = inp.I, J = inp.J, K = inp.K, L = inp.L, M = inp.M, Nn = inp.N, O = inp.O, F = inp.F, G = inp.G;
+    const gg = weekday(y, m, d);
+    const fest = festivita(st, y, m, d);
+    const rie = inList(ctx.rientri, gg) ? 1 : 0;
+    const dov = gg > 5 || fest ? 0 : rie ? P.DovutoMe : ctx.dovNR;
+    const pairs = [[H, I], [J, K], [L, M], [Nn, O]];
+    const blk = pairs.map(([e, u]) => (has(e) && has(u) ? max(0, min(u, P.UscitaMax) - e) : 0));
+    const bt = blk[0] + blk[1] + blk[2] + blk[3];
+    const ritin = dov === 0 || !has(H) ? 0 : max(0, H - max(P.IngressoMax, has(F) && has(G) && F <= P.IngressoMax ? G : P.IngressoMax));
+    const nGaps = (has(I) && has(J) ? 1 : 0) + (has(K) && has(L) ? 1 : 0) + (has(M) && has(Nn) ? 1 : 0);
+    const rit = dov === 0 ? 0 : ritin + (nGaps >= 2 ? 1 : 0);
+    const auto = !has(inp.D);
+    const D = auto ? (rit > 0 ? "ADG" : "") : inp.D;
+    const ci = D ? codeInfo(st, D) : null;
+    const tipo = !D ? "" : ci ? ci.tipo : "?";
+    const OG = tipo === "O" || tipo === "GO";
+    const FG = has(F) && has(G);
+    const gap = (u, e) => {
+      if (!(has(u) && has(e))) return null;
+      if (OG && FG && F <= u + 1 && G >= e - 1 && (u < P.PausaDa || D === "MIS")) return null;
+      return e - u;
+    };
+    const g1 = gap(I, J), g2 = gap(K, L), g3 = gap(M, Nn);
+    let p = 0;
+    if (g1 !== null && I >= P.PausaDa) p = 1; else if (g2 !== null && K >= P.PausaDa) p = 2; else if (g3 !== null && M >= P.PausaDa) p = 3; else if (g1 !== null) p = 1;
+    const pausa = p ? [g1, g2, g3][p - 1] : null;
+    const up = p ? [I, K, M][p - 1] : null;
+    const rp = p ? [J, L, Nn][p - 1] : null;
+    const pausav = p ? max(0, rp - max(up, P.PausaDa)) : null;
+    const mdov = dov === 0 ? 0 : rie ? P.MattMe : dov;
+    const pdov = dov === 0 ? 0 : rie ? P.PomMe : 0;
+    const ba = blk.map((b) => (D === "BRK" ? b : min(b, P.MaxBlocco)));
+    const adgman = D === "ADG" && FG ? G - F : 0;
+    const pnrman = D === "PNR" && FG ? G - F : 0;
+    const ovl = FG ? pairs.reduce((s, [e, u]) => s + (has(e) && has(u) ? max(0, min(G, u) - max(F, e)) : 0), 0) : 0;
+    const extra = N(g1) + N(g2) + N(g3) - N(pausa);
+    const ritt = ritin + (dov === 0 ? 0 : extra);
+    let perm = 0;
+    if (OG) {
+      if (FG) {
+        const len = G - F;
+        const misPausa = D === "MIS" && pausa === null && len - ovl + bt > P.MaxBlocco ? P.PausaMin : 0;
+        perm = max(0, len - ovl - misPausa);
+      } else perm = ritt;
+    }
+    const adgt = tipo === "P" || (OG && !has(F) && !has(G)) ? 0 : adgman > 0 ? adgman : max(0, ritt - perm - (D === "BRK" && FG ? G - F : 0));
+    const pnr = tipo === "P" ? (pnrman > 0 ? pnrman : ritt) : 0;
+    const giust = tipo === "G" || (OG && perm === 0 && !has(H)) ? 1 : 0;
+    const usog = dov === 0 ? 0 : giust ? 1 : tipo === "GO" && perm > 0 ? perm / dov : 0;
+    const usom = dov === 0 ? 0 : tipo === "O" ? (perm > 0 ? perm : giust ? dov : 0) : tipo === "GO" ? perm : tipo === "P" ? pnr : 0;
+    const ue = has(O) ? O : has(M) ? M : has(K) ? K : has(I) ? I : 0;
+    const s15 = pairs.reduce((s, [e, u]) => s + (has(e) && has(u) ? max(0, min(u, P.UscitaMax) - max(e, P.LimiteNoPausa)) : 0), 0);
+    const oltre = pairs.reduce((s, [e, u]) => s + (has(e) && has(u) ? max(0, u - max(e, P.UscitaMax)) : 0), 0);
+    const wnp = bt === 0 ? 0 : ue > P.SogliaTaglio ? bt - s15 : min(bt, P.MaxBlocco);
+    const noPausaTardi = p === 0 && bt > 0 && ue > P.SogliaTaglio;
+    const npm = noPausaTardi && ((tipo === "P" && ovl === 0) || (OG && has(F)) || inList(P.GiorniPomNoPausa, gg)) ? s15 : 0;
+    const npsap = npm > 0 && tipo !== "P" && !(OG && has(F)) && !inList(P.GiorniSAPPom, gg) ? npm : 0;
+    const t15 = noPausaTardi ? bt - wnp - npm : 0;
+    const sumBa = ba[0] + ba[1] + ba[2] + ba[3];
+    const tagl = p === 0 ? bt - wnp - npm : bt - sumBa;
+    const matt = p === 0 ? wnp : ba[0] + (p >= 2 ? ba[1] : 0) + (p >= 3 ? ba[2] : 0);
+    const pom = p === 0 ? npm : sumBa - matt;
+    const ppom = OG && FG ? max(0, G - max(F, P.PausaDa)) : 0;
+    let defp = 0;
+    if (D === "BRK") defp = 0;
+    else if (p === 0 && npm + ppom > 0 && rie && D !== "MIS") defp = min(npm + ppom, P.PausaMin);
+    else if (pom > 0 && pausav !== null) {
+      if (OG && FG && F <= up && G >= rp) defp = 0;
+      else if (!rie && N(pausa) >= P.PausaValida && N(up) <= P.PausaArrotonda) defp = min(pom, max(0, P.PausaMin - pausav));
+    }
+    const attivo = dov > 0 && (has(H) || D) ? 1 : 0;
+    const macc = giust ? mdov : matt + adgt + perm - (tipo === "P" ? ovl : 0);
+    const sm = attivo ? macc - mdov : 0;
+    const sp = !attivo || giust ? 0 : pom - defp - pdov;
+    const sg = sm + sp;
+    const prest = bt + oltre;
+    const soglia = ctx.dovNR + P.ExtraBuono;
+    let buono = 0;
+    if (dov === 0 || (D === "MIS" && inp.P)) buono = 0;
+    else if (D === "MIS") buono = rie || bt + perm - defp >= soglia ? 1 : 0;
+    else if (D === "SER" && p === 0 && !rie && ppom > 0) buono = bt + perm - defp >= soglia ? 1 : 0;
+    else if ((D === "AGL" || D === "SER" || (giust === 0 && prest > 0 && pom + ppom > 0)) && rie) buono = 1;
+    else if ((D === "AGL" || giust === 0) && pom > 0 && up !== null) {
+      const upEff = OG && FG ? (F <= up && G > up ? G : up) : D === "BRK" ? P.PausaDa : up;
+      const tot = matt + pom - defp + (D === "SER" || D === "MIS" ? perm : 0);
+      const rientroTardi = N(P.RientroBuono) > 0 && rp !== null && rp >= P.RientroBuono && pom >= 60;
+      buono = upEff >= P.PausaDa && (tot >= soglia || rientroTardi) ? 1 : 0;
+    }
+    let uscitaPrevista = dov === 0 || giust || !has(H) ? null : H + (rie ? P.DovutoMe + P.PausaMin : ctx.dovNR);
+    /* con la pausa pranzo già timbrata (uscita 1 dalle 13:00 e rientro, senza timbrature 3 e 4):
+       uscita = rientro + (dovuto - mattina accreditata) + pausa da integrare (arrotondamento a 0:30), come la colonna AD dell'Excel */
+    if (uscitaPrevista !== null && has(I) && has(J) && J > I && I >= P.PausaDa && ![L, M, Nn, O].some(has)) {
+      const integra = D === "BRK" ? 0 : OG && FG && F <= up && G >= rp ? 0 : !rie && N(pausa) >= P.PausaValida && up <= P.PausaArrotonda ? max(0, P.PausaMin - pausav) : 0;
+      const u = max(J, J + dov - macc + integra);
+      uscitaPrevista = u > P.UscitaMax ? null : u;
+    }
+    const sett = Math.floor((d + weekday(y, m, 1) - 2) / 7) + 1;
+    const res = { d, gg, ggNome: GG[gg - 1], fest, rie, dov, D, Dauto: auto && D !== "", tipo, b: blk, bt, g: [g1, g2, g3], p, pausa, up, rp, pausav, ritin, rit, giust, mdov, pdov,
+      ba, adgman, pnrman, ovl, perm, adgt, pnr, usog, usom, wnp, npm, npsap, t15, tagl, matt, pom, defp, extra, attivo, macc, sm, sp, sg,
+      ecc: max(0, sg), deb: max(0, -sg), prest, sett, buono, ue, s15, ritt, oltre, ppom, uscitaPrevista, inp };
+    res.anomalie = anomalie(st, res);
+    res.pausaShow = pausa === null ? null : pausa + defp;
+    return res;
+  }
+
+  function hm(x) { if (x === null || x === undefined) return ""; const s = x < 0 ? "-" : ""; x = Math.abs(Math.round(x)); return s + Math.floor(x / 60) + "." + String(x % 60).padStart(2, "0"); }
+  function hhmm(t) { if (!has(t)) return ""; t = Math.round(t); return String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0"); }
+  function tm(t) { if (!has(t)) return ""; t = Math.round(t); return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); }
+
+  function anomalie(st, r) {
+    const P = st.params, i = r.inp, a = [];
+    const pr = [["H", "I", 1], ["J", "K", 2], ["L", "M", 3], ["N", "O", 4]];
+    for (const [e, u, k] of pr) {
+      if (has(i[e]) && !has(i[u])) a.push(`Uscita ${k} mancante`);
+      if (!has(i[e]) && has(i[u])) a.push(`Entrata ${k} mancante`);
+    }
+    if (r.ritin > 0 && r.adgt > 0) a.push(`Ingresso oltre le ${tm(P.IngressoMax)} (ritardo ${hm(r.ritin)})`);
+    if (r.adgt > 0) a.push(`ADG da giustificare ${hm(r.adgt)} (inserire PNR per giustificare)`);
+    if (r.pnr > 0) a.push(`PNR ${hm(r.pnr)} da recuperare entro il mese successivo`);
+    if (r.pnr > 180) a.push("PNR oltre 3 ore giornaliere");
+    if (r.tipo === "GO" && r.perm % 60 > 0) a.push("GRA a ore: solo ore intere");
+    if (r.perm > 0) a.push(`${r.D} ${hm(r.perm)}`);
+    if (r.tipo === "?") a.push("Codice non in tabella");
+    if (r.npsap > 0) a.push(`⚠ DIFFERENZA SAP: ${hm(r.npsap)} lavorate dopo le 15:00 senza pausa, contate dal file ma non da SAP – segnalare all'ufficio personale`);
+    if (r.tagl > 0) a.push(r.t15 > 0 ? `⚠ LAVORO SENZA PAUSA: orario tagliato alle ${tm(P.LimiteNoPausa)}, non accreditate ${hm(r.t15)} – timbrare la pausa pranzo per non perderle` : `Oltre ${tm(P.MaxBlocco)} senza pausa: tagliate ${hm(r.tagl)}`);
+    if (r.oltre > 0) a.push(`Uscita oltre le ${tm(P.UscitaMax)}: non accreditate ${hm(r.oltre)}`);
+    if (r.p > 0 && r.up < P.PausaDa && r.D !== "BRK") a.push(`Uscita per pausa prima delle ${tm(P.PausaDa)}`);
+    if (r.defp > 0) a.push(r.pausav === null ? `Rientro senza pausa pranzo: detratti ${tm(P.PausaMin)}` : `Pausa ${hm(r.pausav)} arrotondata a ${tm(P.PausaMin)}`);
+    if (r.extra - r.perm > 0) a.push(`Uscite extra (non lavorato ${hm(r.extra - r.perm)})`);
+    if (r.dov > 0 && !has(i.H) && !has(i.D)) a.push("Nessuna timbratura/giustificativo");
+    if (r.dov === 0 && r.prest > 0) a.push("Timbratura in giorno non lavorativo");
+    if (i.P && r.D !== "MIS") a.push("Rimborso pasto spuntato senza codice MIS");
+    if (r.D === "MIS" && i.P) a.push("Pasto rimborsato: niente buono");
+    if (r.D === "MIS" && has(i.F) && has(i.G) && r.pausa === null && i.G - i.F - r.ovl + r.bt > P.MaxBlocco) a.push(`Trasferta oltre ${tm(P.MaxBlocco)}: detratta pausa pranzo di ${tm(P.PausaMin)}`);
+    return a;
+  }
+
+  /* calcolo di un mese (prevSaldo = saldo del mese precedente in minuti, o null per gennaio) */
+  function calcMonth(st, m, prevSaldo) {
+    const y = st.anno, mm = st.mesi[m] || { rientri: "Me", giorni: {} };
+    const ctx = { rientri: mm.rientri || "Me" };
+    ctx.dovNR = dovutoNoRientro(st.params, ctx.rientri);
+    const days = [];
+    for (let d = 1; d <= daysInMonth(y, m); d++) days.push(calcDay(st, y, m, d, (mm.giorni || {})[d], ctx));
+    const S = (k) => days.reduce((s, r) => s + N(r[k]), 0);
+    const sm = {};
+    sm.dov = S("dov"); sm.prest = S("prest"); sm.tagl = S("tagl"); sm.defp = S("defp"); sm.extra = S("extra"); sm.t15 = S("t15"); sm.npsap = S("npsap");
+    sm.smat = S("sm"); sm.spom = S("sp"); sm.ritin = S("ritin"); sm.pnr = S("pnr"); sm.perm = S("perm");
+    sm.rientri = days.filter((r) => r.pom > 0).length; sm.buoni = S("buono");
+    sm.hgg = days.filter((r) => r.D === "HGG").length; sm.agl = days.filter((r) => r.D === "AGL").length;
+    sm.ser = days.filter((r) => r.D === "SER").reduce((s, r) => s + r.perm, 0);
+    sm.mis = days.filter((r) => r.D === "MIS").reduce((s, r) => s + r.perm, 0);
+    sm.anom = days.filter((r) => r.anomalie.length > 0).length;
+    sm.ecc = S("ecc"); sm.deb = S("deb");
+    sm.prev = m === 1 ? N(st.params.SaldoIniziale) : min(0, prevSaldo);
+    sm.sal = sm.ecc - sm.deb + sm.prev;
+    sm.banca = min(Math.round(N(mm.banca)), max(0, sm.sal));
+    sm.str = max(0, sm.sal) - sm.banca;
+    sm.neg = max(0, -sm.sal);
+    sm.adg = S("adgt");
+    sm.prr = sm.pnr - min(sm.pnr, max(0, sm.sal + sm.pnr));
+    sm.attivo = S("attivo");
+    sm.compilato = sm.attivo > 0;
+    const weeks = {};
+    for (const r of days) { weeks[r.sett] = weeks[r.sett] || { dov: 0, prest: 0, da: r.d, a: r.d }; weeks[r.sett].dov += r.dov; weeks[r.sett].prest += r.prest; weeks[r.sett].a = r.d; }
+    sm.settimane = weeks;
+    sm.dovNR = ctx.dovNR; sm.rientriGiorni = ctx.rientri;
+    return { m, days, sum: sm };
+  }
+
+  function calcYear(st) {
+    const months = [];
+    let prev = 0;
+    for (let m = 1; m <= 12; m++) { const r = calcMonth(st, m, prev); months.push(r); prev = r.sum.sal; }
+    let meseRif = 1;
+    for (const r of months) if (r.sum.compilato) meseRif = r.m;
+    return { months, meseRif };
+  }
+
+  /* monte ore a fine mese MM */
+  function calcMonte(st, year, MM) {
+    const P = st.params, out = {};
+    const use = {}; // use[cod][m]
+    for (const c of st.codes) {
+      if (["ADG", "AGL", "SER", "MIS", "BRK", "PTC"].includes(c.cod)) continue;
+      use[c.cod] = year.months.map((mr) => {
+        const rows = mr.days.filter((r) => r.D === c.cod);
+        return c.uni === "ore" ? r2(rows.reduce((s, r) => s + r.usom, 0) / 60) : r2(rows.reduce((s, r) => s + r.usog, 0));
+      });
+    }
+    const sumTo = (arr, k) => arr.slice(0, max(1, k)).reduce((s, x) => s + x, 0);
+    const mon = st.monte || {};
+    const I = (c) => N((mon[c] || {}).I), Sx = (c) => N((mon[c] || {}).S);
+    for (const c of st.codes) {
+      const cod = c.cod; if (!use[cod]) continue;
+      const u = use[cod], row = { cod, des: c.des, uni: c.uni, U: u };
+      row.J = u[MM - 1];
+      if (cod === "PNR") { row.H = null; row.K = r2(sumTo(u, MM)); row.L = null; }
+      else if (cod === "HGG") { row.H = N((mon[cod] || {}).H ?? 3); row.K = row.J; row.L = row.H - row.K; }
+      else if (cod === "BOR") {
+        const tr = year.months.slice(0, MM).reduce((s, mr) => s + mr.sum.banca, 0);
+        row.H = r2(N(P.BancaIniziale) + tr / 60); row.K = r2(I(cod) + Sx(cod) + sumTo(u, MM)); row.L = r2(row.H - row.K);
+      } else {
+        const h = (mon[cod] || {}).H; row.H = has(h) ? h : null;
+        row.K = r2(I(cod) + Sx(cod) + sumTo(u, MM)); row.L = row.H === null ? null : r2(row.H - row.K);
+      }
+      out[cod] = row;
+    }
+    if (out.FAP && out.FER) {
+      const lim = max(1, min(MM, N(P.MeseLimiteAP) || 6)), ogf = N(P.OreGiornoFerie) || 7.2;
+      const feo = (k) => (use.FEO ? r2((I("FEO") + Sx("FEO") + sumTo(use.FEO, k)) / ogf) : 0);
+      const base = I("FER") + Sx("FER") + I("FAP") + Sx("FAP");
+      const kAP = min(max(0, N(out.FAP.H)), base + sumTo(use.FER, lim) + sumTo(use.FAP, lim) + feo(lim));
+      const tot = base + sumTo(use.FER, MM) + sumTo(use.FAP, MM) + feo(MM);
+      out.FAP.K = r2(kAP); out.FER.K = r2(tot - kAP);
+      out.FAP.L = r2(N(out.FAP.H) - out.FAP.K); out.FER.L = r2(N(out.FER.H) - out.FER.K);
+    }
+    return out;
+  }
+
+  const api = { calcDay, calcMonth, calcYear, calcMonte, hm, hhmm, tm, MESI, GG, daysInMonth, weekday, festivita, dovutoNoRientro, nRientri, easter };
+  if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Engine = api;
+})(typeof window !== "undefined" ? window : globalThis);

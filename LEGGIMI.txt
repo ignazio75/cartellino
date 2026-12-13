@@ -1,0 +1,42 @@
+CARTELLINO PRESENZE - versione web app (PWA)
+=============================================
+
+Cosa contiene questa cartella
+- index.html, app.js, engine.js, sap.js, xlsimport.js, defaults.js : l'app
+- lib/ : lettore PDF (pdf.js 3.11.174) e lettore Excel (SheetJS 0.18.5), inclusi: l'app non scarica nulla da internet
+- manifest.webmanifest, sw.js, icone/ : servono per installarla e usarla offline
+
+Dove restano i dati
+Solo sul dispositivo, nella memoria del browser. Non vengono inviati a nessun server.
+Ogni PC/telefono ha i suoi dati: per spostarli usa "Altro... > Salva una copia (backup)"
+e sull'altro dispositivo "Altro... > Ripristina una copia".
+Attenzione: se cancelli i dati di navigazione del sito, i dati dell'app si perdono.
+Salva una copia ogni tanto.
+
+1) PROVA VELOCE SUL PC (senza pubblicarla)
+Serve Python installato. Apri il Prompt dei comandi nella cartella "cartellino" e scrivi:
+    python -m http.server 8000
+poi apri in Chrome o Edge: http://localhost:8000
+Funziona tutto ed è installabile sul PC (icona "Installa app" nella barra degli indirizzi).
+Il telefono invece ha bisogno di un indirizzo https: vedi il punto 2.
+(Aprire index.html con doppio clic funziona, ma senza installazione e senza modalità offline.)
+
+2) PUBBLICAZIONE SU GITHUB PAGES (gratuita, per PC e telefono)
+a. Crea un account su github.com
+b. "New repository": nome per esempio cartellino, visibilità Public, crea
+c. "uploading an existing file": trascina TUTTO il contenuto della cartella "cartellino"
+   (anche le cartelle lib e icone), poi "Commit changes"
+d. Settings > Pages > Branch: main, cartella / (root) > Save
+e. Dopo 1-2 minuti l'app è su: https://TUONOME.github.io/cartellino/
+Nota: i FILE dell'app saranno pubblici (sono solo codice, nessun dato personale).
+I dati inseriti restano sul dispositivo di chi la usa.
+
+3) INSTALLAZIONE
+- Telefono Android: apri l'indirizzo in Chrome > menu (tre puntini) > "Installa app"
+  (o "Aggiungi a schermata Home")
+- iPhone: apri in Safari > Condividi > "Aggiungi alla schermata Home"
+- PC: apri in Chrome o Edge > icona "Installa" nella barra degli indirizzi
+
+4) AGGIORNARE L'APP
+Sostituisci i file su GitHub e in sw.js aumenta il numero: VERSIONE = "cartellino-v3".
+All'apertura successiva (con internet) l'app si aggiorna. I dati non si perdono.

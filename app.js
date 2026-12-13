@@ -1,0 +1,636 @@
+{
+"use strict";
+const E = window.Engine, SAP = window.Sap, DEF = window.DEFAULTS;
+const MESI = E.MESI, LS = "cartellino-presenze-v1";
+const $ = (s) => document.querySelector(s);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const hm = E.hm, hhmm = E.hhmm;
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const sgn = (x) => (x > 0 ? "+" : "") + hm(x);
+/* orario scritto come 8:57, 08.57, 857 o 0857 → minuti; "" → null; non valido → NaN */
+const toMin = (v) => {
+  v = String(v || "").trim().replace(/[.,]/g, ":"); if (!v) return null;
+  let h, m;
+  if (v.includes(":")) [h, m] = v.split(":").map((x) => +x);
+  else if (/^\d{3,4}$/.test(v)) { h = +v.slice(0, -2); m = +v.slice(-2); }
+  else if (/^\d{1,2}$/.test(v)) { h = +v; m = 0; }
+  else return NaN;
+  return h >= 0 && h < 24 && m >= 0 && m < 60 ? h * 60 + m : NaN;
+};
+const dec = (x) => (x === null || x === undefined || x === "" ? "" : (Math.round(x * 100) / 100).toLocaleString("it-IT", { maximumFractionDigits: 2 }));
+
+/* ---------------- dati ---------------- */
+let store = { current: null, years: {} };
+let db = null, uid = null, saving = new Map(), dirty = new Set(), flushTimer = null, undo = null;
+
+function newYear(anno, from) {
+  const y = { anno, params: clone(DEF.params), codes: clone(DEF.codes), fest: clone(DEF.fest), monte: clone(DEF.monte), mesi: {} };
+  for (let m = 1; m <= 12; m++) y.mesi[m] = { rientri: "Me", banca: null, giorni: {} };
+  if (from) {
+    y.params = clone(from.params); y.codes = clone(from.codes); y.fest = clone(from.fest);
+    const Y = E.calcYear(from), MO = E.calcMonte(from, Y, 12);
+    for (const [c, v] of Object.entries(from.monte)) y.monte[c] = { H: v.H, I: 0, S: null };
+    y.monte.FAP = { H: Math.round(((MO.FER?.L || 0) + (MO.FAP?.L || 0)) * 100) / 100, I: 0, S: null };
+    y.params.SaldoIniziale = Math.min(0, Y.months[11].sum.sal);
+    y.params.BancaIniziale = 0;
+    for (let m = 1; m <= 12; m++) y.mesi[m].rientri = from.mesi[12]?.rientri || "Me";
+  }
+  return y;
+}
+const cur = () => store.years[store.current];
+
+function markDirty(key) { dirty.add(key); saveLocal(); clearTimeout(flushTimer); flushTimer = setTimeout(flush, 700); }
+function markYear() { markDirty("y" + store.current); }
+function markMonth(m) { markDirty("y" + store.current + "m" + String(m).padStart(2, "0")); }
+function saveLocal() { try { localStorage.setItem(LS, JSON.stringify(store)); } catch (e) {} }
+function docFor(key) {
+  const a = +key.slice(1, 5), y = store.years[a]; if (!y) return null;
+  if (key.length > 5) { const m = +key.slice(6); return { anno: a, m, data: y.mesi[m] }; }
+  const { mesi, ...rest } = y; return { anno: a, data: rest };
+}
+async function flush() {
+  if (!db || !uid) return;
+  for (const key of [...dirty]) {
+    if (saving.get(key)) continue;
+    dirty.delete(key);
+    const d = docFor(key); if (!d) continue;
+    saving.set(key, true);
+    try { await db.doc(`data/users/${uid}/${key}`).set({ json: JSON.stringify(d.data), at: Date.now() }); }
+    catch (e) { dirty.add(key); note("Non riesco a salvare online: i dati restano in questo browser. Riprovo tra poco.", true); setTimeout(flush, 5000); }
+    saving.delete(key);
+  }
+  if (dirty.size) { clearTimeout(flushTimer); flushTimer = setTimeout(flush, 700); }
+  try { await db.doc(`data/users/${uid}/meta`).set({ json: JSON.stringify({ current: store.current, years: Object.keys(store.years) }) }); } catch (e) {}
+}
+function markAll() { for (const a of Object.keys(store.years)) { dirty.add("y" + a); for (let m = 1; m <= 12; m++) dirty.add("y" + a + "m" + String(m).padStart(2, "0")); } saveLocal(); flush(); }
+
+async function load() {
+  let local = null;
+  try { local = JSON.parse(localStorage.getItem(LS) || "null"); } catch (e) {}
+  db = window.claude ? await window.claude.use("db").catch(() => null) : null;
+  const user = window.claude ? await window.claude.use("user").catch(() => null) : null;
+  if (db && user) { try { uid = await user.id(); } catch (e) { uid = null; } }
+  if (db && uid) {
+    try {
+      const snap = await Promise.race([db.collection(`data/users/${uid}`).get(), new Promise((_, r) => setTimeout(() => r(new Error("timeout")), 10000))]);
+      const years = {}; let meta = null;
+      for (const doc of snap.docs) {
+        const id = doc.id, v = JSON.parse(doc.data().json || "null");
+        if (id === "meta") meta = v;
+        else if (/^y\d{4}$/.test(id)) { const a = +id.slice(1); years[a] = Object.assign(years[a] || { mesi: {} }, v); }
+        else if (/^y\d{4}m\d\d$/.test(id)) { const a = +id.slice(1, 5); years[a] = years[a] || { mesi: {} }; years[a].mesi[+id.slice(6)] = v; }
+      }
+      if (Object.keys(years).length) {
+        for (const y of Object.values(years)) for (let m = 1; m <= 12; m++) y.mesi[m] = y.mesi[m] || { rientri: "Me", banca: null, giorni: {} };
+        store = { current: meta?.current && years[meta.current] ? +meta.current : +Object.keys(years).sort().pop(), years };
+      } else if (!snap.metadata?.fromCache && local && Object.keys(local.years || {}).length) {
+        store = local; markAll();
+      }
+      $("#who").textContent = "· salvato nel tuo spazio privato";
+    } catch (e) {
+      if (local) store = local;
+      note("Il salvataggio online non risponde: uso i dati salvati in questo browser.", true);
+    }
+  } else {
+    if (local) store = local;
+    $("#who").textContent = window.PWA ? "· dati solo su questo dispositivo" : "· salvato solo in questo browser";
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  }
+  if (!store.current) { const a = new Date().getFullYear(); store.years[a] = newYear(a); store.current = a; store.nuovo = true; }
+  route();
+  if (window.PWA && !store.nuovo) {
+    let last = 0; try { last = +localStorage.getItem(LS + ":backup") || 0; } catch (e) {}
+    if (Date.now() - last > 30 * 864e5) note("I dati sono salvati solo su questo dispositivo: ogni tanto salva una copia.", false, [["Salva copia", () => act("backup")]]);
+  }
+}
+
+/* ---------------- messaggi e dialoghi ---------------- */
+function note(t, err, actions) {
+  const el = $("#msg"); el.hidden = !t; el.className = "msg" + (err ? " err" : ""); el.textContent = t || "";
+  if (actions) for (const [lab, fn] of actions) { const b = document.createElement("button"); b.className = "btn"; b.style.marginLeft = "10px"; b.textContent = lab; b.onclick = fn; el.append(b); }
+}
+function dialog(html, buttons) {
+  const d = $("#dlg"); $("#dlgBody").innerHTML = html; const f = $("#dlgFoot"); f.innerHTML = "";
+  return new Promise((res) => {
+    for (const [lab, val, pri] of buttons) { const b = document.createElement("button"); b.className = "btn" + (pri ? " pri" : ""); b.textContent = lab; b.onclick = () => { d.close(); res(val); }; f.append(b); }
+    d.onclose = () => res(null); d.showModal();
+  });
+}
+
+/* ---------------- navigazione ---------------- */
+const slug = (m) => MESI[m - 1].toLowerCase();
+function route() {
+  const h = location.hash.slice(1);
+  let v = "anno", m = 0;
+  const i = MESI.findIndex((x) => x.toLowerCase() === h);
+  if (i >= 0) { v = "mese"; m = i + 1; } else if (h === "monte-ore") v = "monte"; else if (h === "parametri") v = "param";
+  else if (!h) { const Y = E.calcYear(cur()); if (Y.months.some((r) => r.sum.compilato)) { v = "mese"; m = Y.meseRif; } }
+  render(v, m);
+}
+window.addEventListener("hashchange", route);
+let VIEW = { v: "anno", m: 0 };
+
+function renderTop(Y) {
+  const sel = $("#anno"); const anni = Object.keys(store.years).map(Number).sort();
+  const mn = anni[0], mx = anni[anni.length - 1];
+  sel.innerHTML = `<option value="${mn - 1}">${mn - 1} – nuovo</option>` + anni.map((a) => `<option value="${a}"${a === store.current ? " selected" : ""}>${a}</option>`).join("") + `<option value="${mx + 1}">${mx + 1} – nuovo</option>`;
+  const t = [["anno", "Anno", VIEW.v === "anno"]].concat(MESI.map((n, i) => [slug(i + 1), n.slice(0, 3), VIEW.v === "mese" && VIEW.m === i + 1, Y.months[i].sum.compilato]));
+  $("#tabs").innerHTML = t.map(([h, l, on, done]) => `<a href="#${h}"${on ? ' aria-current="page"' : ""}${done ? ' class="done"' : ""}>${l}</a>`).join("") +
+    `<span class="sep"></span><a href="#monte-ore"${VIEW.v === "monte" ? ' aria-current="page"' : ""}>Monte ore</a><a href="#parametri"${VIEW.v === "param" ? ' aria-current="page"' : ""}>Parametri</a>`;
+  const a = $("#tabs a[aria-current]"); if (a) a.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+function render(v, m) {
+  VIEW = { v, m };
+  const st = cur(), Y = E.calcYear(st);
+  renderTop(Y);
+  const el = $("#view");
+  if (store.nuovo && !Y.months.some((r) => r.sum.compilato) && v === "anno") { el.innerHTML = emptyView(); return; }
+  if (v === "mese") el.innerHTML = monthView(st, Y, m);
+  else if (v === "monte") el.innerHTML = monteView(st, Y);
+  else if (v === "param") el.innerHTML = paramView(st);
+  else el.innerHTML = yearView(st, Y);
+}
+
+function emptyView() {
+  return `<section class="empty"><h2>Controlla il tuo cartellino SAP</h2>
+  <p>Carica il PDF del cartellino di un mese: l'app legge timbrature e giustificativi e calcola saldo, buoni pasto e monte ore con orario di 36 ore settimanali e rientro il mercoledì (modificabili in Parametri).</p>
+  <p>Se usi già il file Excel del cartellino, puoi importarlo per ritrovare tutti i mesi compilati.</p>
+  <p style="display:flex;gap:10px;flex-wrap:wrap"><label class="btn pri" for="pdf" style="display:inline-flex;align-items:center">Carica PDF SAP</label>
+  <button class="btn" data-act="xlsx">Importa dal file Excel</button><a class="btn" href="#${slug(new Date().getMonth() + 1)}" style="display:inline-flex;align-items:center;text-decoration:none;color:inherit">Inserisci a mano</a></p>
+  <p class="muted">${window.PWA ? "I dati restano solo su questo dispositivo, non vengono inviati a nessun server. Per portarli su un altro dispositivo usa «Altro… → Salva copia (backup)» e poi «Ripristina copia»." : "I dati restano nel tuo spazio privato: chi apre questa app vede solo i propri."}</p></section>`;
+}
+
+/* ---------------- vista mese ---------------- */
+const GGR = ["Lu", "Ma", "Me", "Gi", "Ve"];
+const parseRie = (v) => GGR.filter((g) => String(v || "").toLowerCase().includes(g.toLowerCase()));
+/* selettore come il tasto "Giorni di rientro" dell'Excel: 1 o 2 rientri e i giorni */
+function rientriPicker(key, val, forceTwo) {
+  const g = parseRie(val), n = g.length >= 2 || forceTwo ? 2 : 1, g1 = g[0] || "Me", g2 = g[1] || "";
+  const o = (list, v) => list.map((x) => `<option${x === v ? " selected" : ""}>${x}</option>`).join("");
+  return `<span class="rie" data-rie="${key}"><select data-rp="n" aria-label="Numero di rientri">${`<option value="1"${n === 1 ? " selected" : ""}>1 rientro</option><option value="2"${n === 2 ? " selected" : ""}>2 rientri</option>`}</select>
+    <select data-rp="g1" aria-label="Primo giorno di rientro">${o(GGR, g1)}</select>${n === 2 ? `<select data-rp="g2" aria-label="Secondo giorno di rientro">${g2 ? "" : '<option value="" selected>e…</option>'}${o(GGR.filter((x) => x !== g1), g2)}</select>` : ""}</span>`;
+}
+function readPicker(box) {
+  const n = +box.querySelector('[data-rp="n"]').value, g1 = box.querySelector('[data-rp="g1"]').value;
+  if (n === 1) return g1;
+  const g2 = box.querySelector('[data-rp="g2"]')?.value;
+  if (!g2 || g2 === g1) return null;
+  return GGR.filter((x) => x === g1 || x === g2).join(", ");
+}
+const orarioRie = (st, v) => { const n = parseRie(v).length; return `${n} ${n === 1 ? "rientro" : "rientri"}: ${E.tm(st.params.DovutoMe)} nei giorni di rientro, ${E.tm(E.dovutoNoRientro(st.params, v))} negli altri`; };
+const CAMPI = [["H", "E1"], ["I", "U1"], ["J", "E2"], ["K", "U2"], ["L", "E3"], ["M", "U3"], ["N", "E4"], ["O", "U4"]];
+
+/* giorni "da controllare": evidenziati in giallo come le anomalie dell'Excel */
+const INFO = (a) => /^[A-Z]{2,4} \d/.test(a) || /^(Pasto rimborsato|PNR \d|Pausa \d|Trasferta oltre)/.test(a);
+const oggi = () => { const n = new Date(); return { y: n.getFullYear(), m: n.getMonth() + 1, d: n.getDate() }; };
+function stato(st, m, r) {
+  const t = oggi(), key = st.anno * 10000 + m * 100 + r.d, now = t.y * 10000 + t.m * 100 + t.d;
+  const futuro = key > now, today = key === now;
+  const note = r.anomalie.filter((a) => !(futuro || today) || a !== "Nessuna timbratura/giustificativo");
+  const attn = !futuro && note.some((a) => !INFO(a) && !(today && /Uscita \d mancante/.test(a)));
+  const grave = note.some((a) => a.startsWith("⚠") || /mancante|Codice non/.test(a));
+  return { futuro, today, note, attn, grave };
+}
+let soloAttn = false, extraOn = null;
+function alertsOf(st, s, m) {
+  const al = [];
+  if (s.t15 > 0) al.push(["w", `${hm(s.t15)} ore lavorate senza pausa pranzo non accreditate (taglio alle ${E.tm(st.params.LimiteNoPausa)})`]);
+  if (s.npsap > 0) al.push(["w", `${hm(s.npsap)} ore dopo le 15:00 contate qui ma non da SAP: da segnalare all'ufficio personale`]);
+  if (s.adg > 0) al.push(["a", `Ore da giustificare (ADG): ${hm(s.adg)} – inserisci PNR o il giustificativo`]);
+  if (s.prr > 0) al.push(["i", `PNR da recuperare entro ${m < 12 ? MESI[m].toLowerCase() : "gennaio"}: ${hm(s.prr)}`]);
+  return al.map(([k, a]) => `<li class="${k}">${esc(a)}</li>`).join("");
+}
+function oggiCard(st, mr, m) {
+  const t = oggi(); if (t.y !== st.anno || t.m !== m) return "";
+  const r = mr.days[t.d - 1], i = r.inp || {};
+  const head = `<span class="lab">Oggi · ${r.ggNome} ${t.d} ${MESI[m - 1].toLowerCase()}${r.rie ? " · rientro" : ""}</span>`;
+  if (r.dov === 0) return `<div class="today">${head}<span class="big">—</span><span class="note">Giornata non lavorativa${r.fest ? ": " + esc(r.fest) : ""}</span></div>`;
+  if (r.giust) return `<div class="today">${head}<span class="big">${esc(r.D)}</span><span class="note">Giornata giustificata</span></div>`;
+  const uscito = r.inp && [i.O, i.M, i.K, i.I].find((x) => x !== undefined && x !== null);
+  return `<div class="today">${head}
+    <div class="ents"><label class="ent">Entrata <input class="tm" inputmode="numeric" maxlength="5" placeholder="--:--" data-d="${t.d}" data-f="H" value="${hhmm(i.H)}" aria-label="Entrata di oggi"></label>
+    <label class="ent">Pausa <input class="tm" inputmode="numeric" maxlength="5" placeholder="--:--" data-d="${t.d}" data-f="I" value="${hhmm(i.I)}" aria-label="Uscita per la pausa pranzo"> – <input class="tm" inputmode="numeric" maxlength="5" placeholder="--:--" data-d="${t.d}" data-f="J" value="${hhmm(i.J)}" aria-label="Rientro dalla pausa pranzo"></label></div>
+    <span class="sub">Uscita prevista</span><span class="big" id="kOggi">${r.uscitaPrevista !== null ? hhmm(r.uscitaPrevista) : "--:--"}</span>
+    <span class="note" id="kOggiN">${r.uscitaPrevista === null ? (i.H === undefined ? "Scrivi l'orario di entrata" : "Oltre l'uscita massima: controlla gli orari") : `Dovuto ${hm(r.dov)}${i.I !== undefined && i.J !== undefined && i.J > i.I && i.I >= st.params.PausaDa ? ` · pausa ${hm(r.pausaShow ?? i.J - i.I)} conteggiata` : r.rie ? ` con pausa di ${E.tm(st.params.PausaMin)}` : ""}${uscito !== undefined && i.H !== undefined && r.sg && i.K !== undefined ? ` · saldo ${sgn(r.sg)}` : ""}`}</span></div>`;
+}
+function monthView(st, Y, m) {
+  const mr = Y.months[m - 1], s = mr.sum, mm = st.mesi[m];
+  const hasExtra = mr.days.some((r) => r.inp && ["L", "M", "N", "O"].some((f) => r.inp[f] !== undefined));
+  const ext = extraOn === null ? hasExtra : extraOn;
+  const st8 = mr.days.map((r) => stato(st, m, r)), nAttn = st8.filter((x) => x.attn).length;
+  const ex = ext ? CAMPI : CAMPI.slice(0, 4);
+  return `
+  <section class="hero">
+    <div class="slab${s.sal < 0 ? " neg" : ""}"><span class="lab">Saldo di ${MESI[m - 1].toLowerCase()} ${st.anno}</span>
+      <span class="big" id="kSal">${s.compilato ? sgn(s.sal) : "—"}</span>
+      <span class="note" id="kNote">${noteSaldo(s, m)}</span></div>
+    ${oggiCard(st, mr, m)}
+    <div class="figs">
+      <div><b id="kDov">${hm(s.dov)}</b><span>ore dovute</span></div>
+      <div><b id="kPre">${hm(s.prest)}</b><span>ore timbrate</span></div>
+      <div><b id="kBuo">${s.buoni}</b><span>buoni pasto</span></div>
+      <div><b id="kPrev">${s.prev ? hm(s.prev) : "0.00"}</b><span>saldo negativo mese prima</span></div>
+      <div><b id="kStr">${hm(s.str)}</b><span>straordinario</span></div>
+      <div><b id="kPnr">${hm(s.prr)}</b><span>PNR da recuperare</span></div>
+      <div class="wide"><span>giorni di rientro</span>${rientriPicker("m" + m, mm.rientri)}</div>
+      <div class="wide"><span>ore in banca ore (h:mm)</span><input id="banca" class="tm" inputmode="numeric" placeholder="0:00" value="${mm.banca ? E.tm(mm.banca) : ""}" aria-label="Ore da trasferire in banca ore"></div>
+    </div>
+  </section>
+  <ul class="alerts" id="alerts">${alertsOf(st, s, m)}</ul>
+  <div class="bar2">
+    <button class="chip${soloAttn ? " on" : ""}" data-act="soloattn" id="kAttn" ${nAttn ? "" : "disabled"}><i class="dot"></i>${nAttn ? `${nAttn} ${nAttn === 1 ? "giorno" : "giorni"} da controllare` : "Nessun giorno da controllare"}</button>
+    <button class="chip${ext ? " on" : ""}" data-act="extra" aria-pressed="${ext}">${ext ? "Nascondi" : "Mostra"} entrate/uscite 3 e 4</button>
+    <button class="chip del" data-act="clearmonth">Cancella il mese</button>
+    <span class="leg"><i class="sw attn"></i>da controllare <i class="sw tod"></i>oggi <i class="sw off"></i>non lavorativo</span>
+  </div>
+  <div class="tw"><table class="days${soloAttn ? " solo" : ""}" id="days"><thead><tr>
+    <th class="g">Giorno</th><th>Cod.</th><th>Dalle</th><th>Alle</th>
+    ${ex.map(([, l], i) => `<th data-x="${l}"${i === 0 ? ' class="grp"' : ""}>${l}</th>`).join("")}
+    <th class="grp pvh">Uscita<br>prevista</th><th>Saldo</th><th class="anh">Note</th><th>Dovuto</th><th>Timbr.</th><th>Pausa</th><th>Buono<br>pasto</th><th>Rimb.<br>pasto</th>
+  </tr></thead><tbody>${mr.days.map((r, k) => dayRow(st, r, st8[k], ex)).join("")}</tbody></table></div>
+  <p class="legend">Dovuto ${E.tm(st.params.DovutoMe)} nei giorni di rientro (${esc(mm.rientri)}), ${E.tm(s.dovNR)} negli altri. Orari: scrivi 8:57 oppure 0857. "Cod." vuoto: se c'è un ritardo l'app mette ADG da sola. Per una trasferta (MIS) con pasto rimborsato spunta "Rimb. pasto".</p>
+  ${weeksHtml(s)}`;
+}
+function noteSaldo(s, m) {
+  if (!s.compilato) return "Mese non ancora compilato";
+  if (s.sal < 0) return `Da recuperare: passa a ${m < 12 ? MESI[m].toLowerCase() : "gennaio"}`;
+  if (s.banca > 0) return `${hm(s.banca)} in banca ore, ${hm(s.str)} da liquidare`;
+  return s.sal > 0 ? "Straordinario da autorizzare o liquidare" : "In pareggio";
+}
+function rowClass(r, x) { return [r.dov === 0 ? "off" : "", x.attn ? "attn" : "", x.grave ? "grave" : "", x.today ? "tod" : "", x.futuro ? "fut" : ""].filter(Boolean).join(" "); }
+function dayRow(st, r, x, ex) {
+  const i = r.inp || {};
+  const codes = st.codes.map((c) => `<option value="${esc(c.cod)}"${i.D === c.cod ? " selected" : ""}>${esc(c.cod)}</option>`).join("");
+  const unk = i.D && !st.codes.some((c) => c.cod === i.D) ? `<option selected>${esc(i.D)}</option>` : "";
+  const t = (f) => `<input class="tm${i[f] !== undefined ? " v" : ""}" inputmode="numeric" maxlength="5" placeholder="--:--" data-d="${r.d}" data-f="${f}" value="${hhmm(i[f])}" aria-label="${f} giorno ${r.d}">`;
+  const nasc = ex.length === 4 && ["L", "M", "N", "O"].some((f) => i[f] !== undefined);
+  return `<tr id="r${r.d}" class="${rowClass(r, x)}"><td class="g"><b>${r.d}</b> ${r.ggNome}${r.rie && r.dov ? '<em title="giorno di rientro">R</em>' : ""}${nasc ? '<em class="x" title="ci sono entrate/uscite 3 e 4 nascoste">+E3</em>' : ""}${r.fest ? `<i>${esc(r.fest)}</i>` : ""}</td>
+  <td><select data-d="${r.d}" data-f="D" aria-label="Codice giorno ${r.d}"><option value="">${r.Dauto ? "auto" : "—"}</option>${codes}${unk}</select><div class="auto" id="a${r.d}">${r.Dauto ? "ADG" : ""}</div></td>
+  <td>${t("F")}</td><td>${t("G")}</td>
+  ${ex.map(([f], k) => `<td${k === 0 ? ' class="grp"' : ""}>${t(f)}</td>`).join("")}
+  ${calcCells(r, x)}
+  <td><input type="checkbox" data-d="${r.d}" data-f="P"${i.P ? " checked" : ""} aria-label="Rimborso pasto giorno ${r.d}"></td></tr>`;
+}
+function noteHtml(x) { return x.note.map((a) => `<span class="${INFO(a) ? "ni" : a.startsWith("⚠") || /mancante|Codice non/.test(a) ? "nw" : "na"}">${esc(a)}</span>`).join(""); }
+function calcCells(r, x) {
+  const pv = r.uscitaPrevista !== null ? hhmm(r.uscitaPrevista) : "";
+  return `<td class="grp" id="c${r.d}f">${pv ? `<span class="pv">${pv}</span>` : ""}</td>
+  <td id="c${r.d}d">${r.sg ? `<span class="sg ${r.sg < 0 ? "neg" : "pos"}">${sgn(r.sg)}</span>` : ""}</td>
+  <td class="an" id="c${r.d}g">${noteHtml(x)}</td>
+  <td class="num" id="c${r.d}a">${r.dov ? hm(r.dov) : ""}</td><td class="num" id="c${r.d}c">${r.prest ? hm(r.prest) : ""}</td>
+  <td class="num" id="c${r.d}b">${r.pausaShow !== null ? hm(r.pausaShow) : ""}</td>
+  <td id="c${r.d}e">${r.buono ? '<span class="bu">✔</span>' : ""}</td>`;
+}
+function weeksHtml(s) {
+  const w = Object.entries(s.settimane).filter(([, v]) => v.dov > 0 || v.prest > 0);
+  return `<section class="sec"><h2>Settimane</h2><div class="scroll"><table class="t"><thead><tr><th>Settimana</th><th>Dovuto</th><th>Timbrato</th><th>Differenza</th></tr></thead><tbody>
+  ${w.map(([k, v]) => `<tr><td>${v.da}–${v.a}</td><td>${hm(v.dov)}</td><td>${hm(v.prest)}</td><td class="${v.prest - v.dov < 0 ? "neg" : ""}">${sgn(v.prest - v.dov)}</td></tr>`).join("")}</tbody></table></div></section>`;
+}
+function refreshMonth() {
+  const st = cur(), Y = E.calcYear(st), m = VIEW.m, mr = Y.months[m - 1], s = mr.sum;
+  let nAttn = 0;
+  for (const r of mr.days) {
+    const tr = $("#r" + r.d); if (!tr) continue;
+    const x = stato(st, m, r); if (x.attn) nAttn++;
+    tr.className = rowClass(r, x);
+    const tmp = document.createElement("tbody"); tmp.innerHTML = `<tr>${calcCells(r, x)}</tr>`;
+    for (const c of [...tmp.firstChild.children]) { const o = document.getElementById(c.id); o.className = c.className; o.innerHTML = c.innerHTML; }
+    const a = $("#a" + r.d); if (a) a.textContent = r.Dauto ? "ADG" : "";
+    const sel = tr.querySelector('select[data-f="D"] option[value=""]'); if (sel) sel.textContent = r.Dauto ? "auto" : "—";
+    tr.querySelectorAll("input.tm").forEach((el) => el.classList.toggle("v", !!el.value));
+  }
+  $("#kSal").textContent = s.compilato ? sgn(s.sal) : "—"; $("#kSal").parentElement.classList.toggle("neg", s.sal < 0);
+  $("#kNote").textContent = noteSaldo(s, m); $("#kDov").textContent = hm(s.dov); $("#kPre").textContent = hm(s.prest);
+  $("#kBuo").textContent = s.buoni; $("#kPrev").textContent = s.prev ? hm(s.prev) : "0.00"; $("#kStr").textContent = hm(s.str); $("#kPnr").textContent = hm(s.prr);
+  const ka = $("#kAttn"); ka.disabled = !nAttn && !soloAttn; ka.innerHTML = `<i class="dot"></i>${nAttn ? `${nAttn} ${nAttn === 1 ? "giorno" : "giorni"} da controllare` : "Nessun giorno da controllare"}`;
+  const oc = document.querySelector(".today"); if (oc) { const tmp = document.createElement("div"); tmp.innerHTML = oggiCard(st, mr, m); const nu = tmp.firstElementChild; const inp = oc.querySelector("input"); if (inp && document.activeElement === inp) { $("#kOggi").textContent = nu.querySelector("#kOggi").textContent; $("#kOggiN").textContent = nu.querySelector("#kOggiN").textContent; } else oc.replaceWith(nu); }
+  $("#alerts").innerHTML = alertsOf(st, s, m);
+  renderTop(Y);
+}
+document.addEventListener("change", (ev) => {
+  const t = ev.target;
+  if (t.dataset && t.dataset.d && VIEW.v === "mese") {
+    const st = cur(), mm = st.mesi[VIEW.m], d = +t.dataset.d, f = t.dataset.f;
+    const g = (mm.giorni[d] = mm.giorni[d] || {});
+    if (f === "D") { if (t.value) g.D = t.value; else delete g.D; }
+    else if (f === "P") { if (t.checked) g.P = true; else delete g.P; }
+    else {
+      const v = toMin(t.value);
+      if (Number.isNaN(v)) { t.value = hhmm(g[f]); note(`Orario non valido nel giorno ${d}: scrivi ad esempio 8:57 oppure 0857.`, true); return; }
+      if (v === null) delete g[f]; else g[f] = v; t.value = hhmm(v);
+    }
+    if (!Object.keys(g).length) delete mm.giorni[d];
+    document.querySelectorAll(`input[data-d="${d}"][data-f="${f}"]`).forEach((el) => { if (el !== t) el.value = t.value; });
+    markMonth(VIEW.m); store.nuovo = false; refreshMonth(); return;
+  }
+  const box = t.closest && t.closest("[data-rie]");
+  if (box) {
+    const key = box.dataset.rie, val = readPicker(box);
+    if (val === null || key === "all-p") { const tmp = document.createElement("div"); tmp.innerHTML = rientriPicker(key, val || box.querySelector('[data-rp="g1"]').value, val === null); box.replaceWith(tmp.firstChild); return; }
+    const st = cur();
+    if (key === "all") { const from = +($("#rieDa")?.value || 1); for (let k = from; k <= 12; k++) { st.mesi[k].rientri = val; markMonth(k); } render("anno", 0); note(`Giorni di rientro "${val}" applicati da ${MESI[from - 1].toLowerCase()} a dicembre ${st.anno}.`); return; }
+    const m = +key.slice(1);
+    if (VIEW.v !== "mese" || m === 12) { st.mesi[m].rientri = val; markMonth(m); render(VIEW.v, VIEW.m); return; }
+    dialog(`<h2>Giorni di rientro: ${esc(val)}</h2><p>${esc(orarioRie(st, val))}.</p><p>Applicare solo a ${MESI[m - 1].toLowerCase()} o anche ai mesi successivi fino a dicembre?</p>`, [["Annulla", null], ["Solo questo mese", "one"], ["Da questo mese in poi", "all", true]]).then((r) => {
+      if (r) for (let k = m; k <= (r === "all" ? 12 : m); k++) { st.mesi[k].rientri = val; markMonth(k); }
+      render("mese", m);
+    });
+    return;
+  }
+  if (t.id === "banca") { const st = cur(), v = toMin(t.value); if (Number.isNaN(v)) { note("Ore non valide: scrivi ad esempio 2:30.", true); return; } st.mesi[VIEW.m].banca = v; markMonth(VIEW.m); refreshMonth(); return; }
+  if (t.id === "anno") {
+    const a = +t.value;
+    if (store.years[a]) { store.current = a; saveLocal(); flush(); route(); return; }
+    t.value = store.current; creaAnno(a); return;
+  }
+  if (t.id === "monteMese") { render("monte", 0); return; }
+  if (t.dataset && t.dataset.mo) { const st = cur(), [c, k] = t.dataset.mo.split("."); st.monte[c] = st.monte[c] || { H: null, I: 0, S: null }; const v = t.value.replace(",", "."); st.monte[c][k] = v === "" ? (k === "I" ? 0 : null) : +v; markYear(); render("monte", 0); return; }
+  if (t.dataset && t.dataset.p) { const st = cur(), k = t.dataset.p, ty = t.dataset.t; st.params[k] = ty === "time" ? (Number.isNaN(toMin(t.value)) ? st.params[k] : toMin(t.value)) : ty === "num" ? +String(t.value).replace(",", ".") || 0 : t.value; markYear(); return; }
+  if (t.dataset && t.dataset.fe) { const st = cur(), [i, k] = t.dataset.fe.split("."); st.fest[+i][k] = k === "nome" ? t.value.toUpperCase() : +t.value; st.fest = st.fest.filter((f) => f.nome || f.m); markYear(); return; }
+  if (t.dataset && t.dataset.co) { const st = cur(), [i, k] = t.dataset.co.split("."); st.codes[+i][k] = k === "cod" ? t.value.toUpperCase().trim() : t.value; markYear(); return; }
+});
+
+/* inserimento rapido degli orari: 857 → 8:57 e 0857 → 08:57 mentre scrivi; Invio passa alla casella successiva */
+function formatoMentreScrivi(el) {
+  const raw = el.value, d = raw.replace(/\D/g, "").slice(0, 4);
+  if (/[^\d:.,]/.test(raw) || d.length < 3) { if (/[.,]/.test(raw)) el.value = raw.replace(/[.,]/g, ":"); return; }
+  const v = d.length === 3 ? d[0] + ":" + d.slice(1) : d.slice(0, 2) + ":" + d.slice(2);
+  if (v !== raw) { el.value = v; try { el.setSelectionRange(v.length, v.length); } catch (e) {} }
+}
+document.addEventListener("input", (ev) => { const t = ev.target; if (t.matches && t.matches("input.tm") && ev.inputType !== "deleteContentBackward") formatoMentreScrivi(t); });
+document.addEventListener("keydown", (ev) => {
+  const t = ev.target;
+  if (ev.key !== "Enter" || !t.matches || !t.matches("input.tm")) return;
+  ev.preventDefault();
+  const scope = t.closest("#days, .today, .figs, .pgrid") || document;
+  const all = [...scope.querySelectorAll("input.tm")].filter((x) => x.offsetParent !== null);
+  let i = all.indexOf(t), nx = all[i + (ev.shiftKey ? -1 : 1)];
+  /* dalle timbrature si va all'entrata del giorno lavorativo successivo, saltando Dalle/Alle e i giorni non lavorativi */
+  if (!ev.shiftKey && t.closest("#days") && "HIJKLMNO".includes(t.dataset.f) && nx && !"HIJKLMNO".includes(nx.dataset.f)) {
+    let tr = t.closest("tr").nextElementSibling;
+    while (tr && (tr.classList.contains("off") || tr.offsetParent === null)) tr = tr.nextElementSibling;
+    nx = tr ? tr.querySelector('input[data-f="H"]') : null;
+  }
+  if (nx) { nx.focus(); nx.select(); } else t.blur();
+});
+
+/* ---------------- vista anno ---------------- */
+function yearView(st, Y) {
+  const rows = Y.months.map((mr) => ({ m: mr.m, s: mr.sum }));
+  const comp = rows.filter((r) => r.s.compilato);
+  const tot = (k) => comp.reduce((a, r) => a + r.s[k], 0);
+  const last = comp.length ? comp[comp.length - 1].s.sal : 0;
+  const maxAbs = Math.max(60, ...comp.map((r) => Math.abs(r.s.sal)));
+  const td = (x) => `<td class="${x < 0 ? "neg" : ""}">${x ? hm(x) : ""}</td>`;
+  return `<section class="hero">
+    <div class="slab${last < 0 ? " neg" : ""}"><span class="lab">Saldo dell'ultimo mese compilato${comp.length ? ` (${MESI[comp[comp.length - 1].m - 1].toLowerCase()})` : ""}</span><span class="big">${comp.length ? sgn(last) : "—"}</span><span class="note">Il saldo negativo passa da solo al mese successivo</span></div>
+    <div class="figs"><div><b>${tot("buoni")}</b><span>buoni pasto nel ${st.anno}</span></div><div><b>${hm(tot("str"))}</b><span>straordinario da liquidare</span></div>
+    <div><b>${hm(tot("banca"))}</b><span>ore in banca ore</span></div><div><b>${hm(tot("adg"))}</b><span>ore ADG</span></div><div><b>${hm(tot("pnr"))}</b><span>ore PNR</span></div><div><b>${comp.length}</b><span>mesi compilati</span></div></div>
+  </section>
+  <section class="sec"><h2>Saldo mese per mese</h2><div class="bars">${rows.map((r) => {
+    const w = r.s.compilato ? (Math.abs(r.s.sal) / maxAbs) * 50 : 0, l = r.s.sal < 0 ? 50 - w : 50;
+    return `<div class="r"><a href="#${slug(r.m)}" style="color:inherit;font-weight:600">${MESI[r.m - 1]}</a><div class="tr"><span class="z" style="left:50%"></span>${r.s.compilato ? `<i class="${r.s.sal < 0 ? "n" : ""}" style="left:${l}%;width:${w}%"></i>` : ""}</div><span class="${r.s.sal < 0 ? "neg" : ""}" style="text-align:right;font-weight:700">${r.s.compilato ? sgn(r.s.sal) : "—"}</span></div>`;
+  }).join("")}</div></section>
+  <section class="sec"><h2>Giorni di rientro</h2><p class="muted">Come il tasto dell'Excel: 1 rientro (${E.tm(st.params.DovutoMe)} + 4 giorni da ${E.tm(E.dovutoNoRientro(st.params, "Me"))}) o 2 rientri (${E.tm(st.params.DovutoMe)} + 3 giorni da ${E.tm(E.dovutoNoRientro(st.params, "Ma, Gi"))}). Sempre 36 ore a settimana.</p>
+  <div class="rieall"><b>Tutto l'anno</b> da <select id="rieDa" aria-label="Dal mese">${MESI.map((n, i) => `<option value="${i + 1}">${n}</option>`).join("")}</select> a dicembre: ${rientriPicker("all", st.mesi[1].rientri).replace('data-rie="all"', 'data-rie="all-p"')} <button class="btn pri" data-act="rieall">Applica</button></div>
+  <div class="scroll"><table class="t rt"><thead><tr><th>Mese</th><th>Giorni di rientro</th><th>Orario</th></tr></thead><tbody>
+  ${MESI.map((n, i) => `<tr><td><a href="#${slug(i + 1)}">${n}</a></td><td>${rientriPicker("m" + (i + 1), st.mesi[i + 1].rientri)}</td><td class="muted">${esc(orarioRie(st, st.mesi[i + 1].rientri))}</td></tr>`).join("")}</tbody></table></div></section>
+  <section class="sec"><h2>Riepilogo dell'anno</h2><div class="scroll"><table class="t"><thead><tr><th>Mese</th><th>Dovuto</th><th>Timbrato</th><th>In eccesso</th><th>In meno</th><th>Riportato</th><th>Saldo</th><th>Banca ore</th><th>Straordinario</th><th>ADG</th><th>PNR</th><th>PNR da recup.</th><th>Buoni</th><th>Giorni con note</th></tr></thead>
+  <tbody>${rows.map((r) => r.s.compilato ? `<tr><td><a href="#${slug(r.m)}">${MESI[r.m - 1]}</a></td>${td(r.s.dov)}${td(r.s.prest)}${td(r.s.ecc)}${td(r.s.deb)}${td(r.s.prev)}<td class="${r.s.sal < 0 ? "neg" : ""}"><b>${sgn(r.s.sal)}</b></td>${td(r.s.banca)}${td(r.s.str)}${td(r.s.adg)}${td(r.s.pnr)}${td(r.s.prr)}<td>${r.s.buoni}</td><td>${r.s.anom}</td></tr>` : `<tr><td><a href="#${slug(r.m)}">${MESI[r.m - 1]}</a></td><td colspan="13" class="muted" style="text-align:left">da compilare</td></tr>`).join("")}</tbody>
+  <tfoot><tr><td>Totale</td><td>${hm(tot("dov"))}</td><td>${hm(tot("prest"))}</td><td>${hm(tot("ecc"))}</td><td>${hm(tot("deb"))}</td><td></td><td></td><td>${hm(tot("banca"))}</td><td>${hm(tot("str"))}</td><td>${hm(tot("adg"))}</td><td>${hm(tot("pnr"))}</td><td></td><td>${tot("buoni")}</td><td></td></tr></tfoot></table></div></section>`;
+}
+
+/* ---------------- monte ore ---------------- */
+const CARDS = [["FAP", "Ferie anni precedenti"], ["FER", "Ferie anno corrente"], ["FEO", "Ferie ad ore"], ["FSO", "Festività soppresse"], ["GRA", "Gravi motivi di famiglia"], ["PEP", "Esigenze personali"], ["ASS", "Assemblea sindacale"], ["ORS", "Organismi scolastici"], ["HGG", "Permesso L. 104/92 (mese)"], ["BOR", "Banca ore"]];
+let monteMese = null;
+function monteView(st, Y) {
+  const sel = $("#monteMese"); if (sel) monteMese = +sel.value;
+  const MM = monteMese || Y.meseRif, MO = E.calcMonte(st, Y, MM);
+  const pnr = Y.months[MM - 1].sum;
+  const card = (c, t) => {
+    const r = MO[c]; if (!r) return "";
+    const ore = r.uni === "ore", pct = r.H ? Math.min(100, Math.max(0, (r.K / r.H) * 100)) : 0;
+    return `<div class="card${c === "FER" || c === "FAP" ? " key" : ""}"><h3>${esc(t)}</h3><div class="v">${r.L === null ? "—" : dec(r.L)} <small style="font-size:15px;font-weight:600">${ore ? "ore residue" : "giorni residui"}</small></div>
+      <div class="bar"><i style="width:${pct}%"></i></div><div class="ft"><span>${dec(r.K)} ${ore ? "utilizzate" : "utilizzati"}</span><span>${dec(r.H)} ${c === "BOR" ? "accantonate" : ore ? "maturate" : "maturati"}</span></div></div>`;
+  };
+  const rows = Object.values(MO).map((r) => {
+    const sp = r.cod === "PNR" || r.cod === "BOR" || r.cod === "HGG";
+    const inp = (k, v) => `<input data-mo="${r.cod}.${k}" inputmode="decimal" value="${v ?? ""}" aria-label="${k} ${r.cod}">`;
+    return `<tr><td><b>${esc(r.cod)}</b> <span class="muted">${esc(r.des)}</span></td><td>${r.cod === "PNR" || r.cod === "BOR" ? dec(r.H) : inp("H", st.monte[r.cod]?.H)}</td><td>${sp ? "" : inp("I", st.monte[r.cod]?.I || "")}</td><td>${dec(r.J)}</td><td>${dec(r.K)}</td><td><b>${dec(r.L)}</b></td><td>${r.cod === "PNR" || r.cod === "HGG" ? "" : inp("S", st.monte[r.cod]?.S)}</td><td class="muted">${esc(r.uni)}</td></tr>`;
+  }).join("");
+  return `<section class="sec"><div style="display:flex;flex-wrap:wrap;gap:12px;align-items:end;justify-content:space-between"><h2 style="margin:0">Il mio monte ore – fine ${MESI[MM - 1].toLowerCase()} ${st.anno}</h2>
+    <label class="muted">Situazione a fine mese <select id="monteMese" class="btn">${MESI.map((n, i) => `<option value="${i + 1}"${i + 1 === MM ? " selected" : ""}>${n}</option>`).join("")}</select></label></div>
+    <p class="muted">Le ferie godute fino a ${MESI[(st.params.MeseLimiteAP || 6) - 1].toLowerCase()} scalano prima le ferie degli anni precedenti, poi quelle dell'anno. Valori in giorni o in ore decimali, come SIBAR.</p>
+    <div class="cards">${CARDS.map(([c, t]) => card(c, t)).join("")}
+    <div class="card"><h3>PNR da recuperare (${MESI[MM - 1].toLowerCase()})</h3><div class="v">${hm(pnr.prr)} <small style="font-size:15px;font-weight:600">ore</small></div><div class="ft"><span>${hm(pnr.pnr)} usate nel mese</span><span>${hm(pnr.pnr - pnr.prr)} recuperate</span></div></div></div></section>
+  <section class="sec"><h2>Dettaglio permessi</h2><p class="muted">Modifica i maturati (diritti dell'anno; ferie AP = residuo degli anni precedenti), gli utilizzi non registrati nei mesi e la rettifica per allinearti a SIBAR.</p>
+  <div class="scroll"><table class="t"><thead><tr><th>Codice</th><th>Maturati</th><th>Utilizzati fuori dai mesi</th><th>Nel mese</th><th>Totale da gennaio</th><th>Residui</th><th>Rettifica</th><th>Unità</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}
+
+/* ---------------- parametri ---------------- */
+const PT = [["DovutoStd", "Orario nei giorni senza rientro (con 1 rientro)", "time"], ["DovutoMe", "Orario nel giorno di rientro", "time"], ["MattMe", "di cui mattina (giorno di rientro)", "time"], ["PomMe", "di cui pomeriggio (giorno di rientro)", "time"],
+  ["IngressoMax", "Ingresso massimo senza ritardo", "time"], ["PausaDa", "Inizio fascia pausa pranzo", "time"], ["PausaMin", "Pausa minima", "time"], ["MaxBlocco", "Lavoro continuativo massimo senza pausa", "time"],
+  ["LimiteNoPausa", "Senza pausa: accreditato fino alle", "time"], ["SogliaTaglio", "…se l'uscita è dopo le", "time"], ["UscitaMax", "Uscita massima accreditata", "time"], ["PausaValida", "Interruzione minima considerata pausa", "time"],
+  ["PausaArrotonda", "Arrotonda a 0:30 le pause iniziate entro le", "time"], ["RientroBuono", "Buono pasto con rientro dalle", "time"], ["ExtraBuono", "Buono pasto: ore oltre il dovuto", "time"],
+  ["SaldoIniziale", "Saldo negativo da dicembre precedente (minuti)", "num"], ["BancaIniziale", "Banca ore a inizio anno (ore decimali)", "num"], ["MeseLimiteAP", "Ferie AP: si consumano per prime fino al mese", "num"], ["OreGiornoFerie", "Ore di una giornata di ferie (FEO → giorni)", "num"],
+  ["GiorniPomNoPausa", "Giorni senza pausa con ore dopo le 15 valide (es. Ve)", "text"]];
+function paramView(st) {
+  const P = st.params;
+  return `<section class="sec"><h2>Regole di calcolo</h2><p class="muted">Le stesse del file Excel, già allineate ai cartellini SAP. Cambiale solo se cambiano le regole dell'ente.</p>
+  <div class="pgrid">${PT.map(([k, l, t]) => `<label>${esc(l)}<input data-p="${k}" data-t="${t}" ${t === "time" ? `class="tm" inputmode="numeric" value="${hhmm(P[k])}"` : `${t === "num" ? 'inputmode="decimal"' : ""} value="${esc(P[k] ?? "")}"`}></label>`).join("")}</div></section>
+  <section class="sec"><h2>Festività</h2><p class="muted">Pasquetta si calcola da sola. Aggiungi le festività locali che ti riguardano.</p><div class="scroll"><table class="t"><thead><tr><th>Festività</th><th>Mese</th><th>Giorno</th></tr></thead><tbody>
+  ${[...st.fest, { nome: "", m: "", d: "" }].map((f, i) => `<tr><td><input style="text-align:left" data-fe="${i}.nome" value="${esc(f.nome)}" aria-label="Nome festività"></td><td><input data-fe="${i}.m" inputmode="numeric" value="${esc(f.m)}" aria-label="Mese"></td><td><input data-fe="${i}.d" inputmode="numeric" value="${esc(f.d)}" aria-label="Giorno"></td></tr>`).join("")}</tbody></table></div></section>
+  <section class="sec"><h2>Codici giustificativo</h2><p class="muted">Tipo: G giornata intera · GO giornata o ore · O a ore (dalle/alle) · P permesso da recuperare · A da giustificare · B pausa breve.</p><div class="scroll"><table class="t"><thead><tr><th>Codice</th><th>Descrizione</th><th>Tipo</th><th>Unità</th></tr></thead><tbody>
+  ${[...st.codes, { cod: "", des: "", tipo: "O", uni: "ore" }].map((c, i) => `<tr><td><input style="text-align:left;max-width:90px" data-co="${i}.cod" value="${esc(c.cod)}" aria-label="Codice"></td><td><input style="text-align:left" data-co="${i}.des" value="${esc(c.des)}" aria-label="Descrizione"></td><td><select data-co="${i}.tipo" aria-label="Tipo">${["G", "GO", "O", "P", "A", "B"].map((x) => `<option${x === c.tipo ? " selected" : ""}>${x}</option>`).join("")}</select></td><td><select data-co="${i}.uni" aria-label="Unità">${["giorni", "ore"].map((x) => `<option${x === c.uni ? " selected" : ""}>${x}</option>`).join("")}</select></td></tr>`).join("")}</tbody></table></div></section>`;
+}
+document.addEventListener("input", (ev) => {
+  const t = ev.target;
+  if (t.dataset && t.dataset.co) { const st = cur(), [i] = t.dataset.co.split("."); if (+i === st.codes.length && t.value) { st.codes.push({ cod: "", des: "", tipo: "O", uni: "ore", note: "", breve: "" }); } }
+  if (t.dataset && t.dataset.fe) { const st = cur(), [i] = t.dataset.fe.split("."); if (+i === st.fest.length && t.value) st.fest.push({ nome: "", m: "", d: "" }); }
+});
+
+/* ---------------- importazione PDF ---------------- */
+$("#pdf").addEventListener("change", async (ev) => {
+  const files = [...ev.target.files]; ev.target.value = ""; if (!files.length) return;
+  if (!window.pdfjsLib) { note("Il lettore PDF non si è caricato: ricarica la pagina.", true); return; }
+  note(`Lettura di ${files.length} PDF…`);
+  const res = [];
+  for (const f of files) {
+    try {
+      const lines = await SAP.pdfLines(window.pdfjsLib, new Uint8Array(await f.arrayBuffer()));
+      const codici = cur().codes.map((c) => c.cod);
+      res.push({ name: f.name, r: SAP.parseSap(lines.join("\n"), codici) });
+    } catch (e) { res.push({ name: f.name, err: String(e.message || e) }); }
+  }
+  note("");
+  const ok = res.filter((x) => !x.err && x.r.mese && Object.keys(x.r.days).length);
+  const li = res.map((x) => {
+    if (x.err || !x.r.mese) return `<li><b>${esc(x.name)}</b>: non sembra un cartellino SAP${x.err ? ` (${esc(x.err)})` : ""}</li>`;
+    const r = x.r, days = Object.entries(r.days).filter(([, v]) => v.visto);
+    const nT = days.reduce((a, [, v]) => a + v.pairs.reduce((b, p) => b + (p[0] ? 1 : 0) + (p[1] ? 1 : 0), 0), 0);
+    const cods = days.filter(([, v]) => v.cod).map(([d, v]) => `${d} ${v.cod}${v.F ? ` ${v.F}–${v.G}` : ""}`);
+    const inc = days.filter(([, v]) => v.pairs.some((p) => !p[0] || !p[1])).map(([d]) => d);
+    const tanti = days.filter(([, v]) => v.pairs.length > 4).map(([d]) => d);
+    return `<li><b>${MESI[r.mese - 1]} ${r.anno}</b>: ${days.length} giorni, ${nT} timbrature${cods.length ? `<br>Giustificativi: ${esc(cods.join(" · "))}` : ""}${inc.length ? `<br>Timbrature incomplete nei giorni ${esc(inc.join(", "))}` : ""}${tanti.length ? `<br>Più di 4 entrate/uscite (inserite le prime 4): ${esc(tanti.join(", "))}` : ""}${r.ignoti.length ? `<br>Codici sconosciuti: ${esc(r.ignoti.join(", "))} (aggiungili in Parametri)` : ""}${r.colonne ? "<br>⚠ testo del PDF non leggibile riga per riga: controlla il risultato" : ""}</li>`;
+  }).join("");
+  if (!ok.length) { await dialog(`<h2>Nessun cartellino letto</h2><ul>${li}</ul>`, [["Chiudi", null, true]]); return; }
+  const anni = [...new Set(ok.map((x) => x.r.anno))].filter((a) => !store.years[a]);
+  const go = await dialog(`<h2>Importare ${ok.length === 1 ? "il cartellino" : ok.length + " cartellini"}?</h2><div class="scroll"><ul>${li}</ul></div>
+    <p class="muted">Timbrature e giustificativi dei giorni presenti nel PDF sostituiscono quelli già inseriti; gli altri giorni non cambiano. Potrai annullare.</p>${anni.length ? `<p>Verrà creato l'anno ${anni.join(", ")}.</p>` : ""}`, [["Annulla", null], ["Importa", true, true]]);
+  if (!go) return;
+  undo = [];
+  for (const x of ok) {
+    const r = x.r; let y = store.years[r.anno];
+    if (!y) { const prev = store.years[r.anno - 1]; y = store.years[r.anno] = newYear(r.anno, prev); markDirty("y" + r.anno); }
+    const mm = y.mesi[r.mese]; undo.push({ anno: r.anno, m: r.mese, data: clone(mm) });
+    for (const [d, v] of Object.entries(r.days)) {
+      if (!v.visto) continue;
+      const g = mm.giorni[d] || {};
+      for (const [f] of CAMPI) delete g[f];
+      v.pairs.slice(0, 4).forEach(([e, u], k) => { if (e) g[CAMPI[k * 2][0]] = SAP.toMin(e); if (u) g[CAMPI[k * 2 + 1][0]] = SAP.toMin(u); });
+      if (v.cod) { g.D = v.cod; delete g.F; delete g.G; if (v.F) { g.F = SAP.toMin(v.F); g.G = SAP.toMin(v.G); } }
+      if (Object.keys(g).length) mm.giorni[d] = g; else delete mm.giorni[d];
+    }
+    markDirty("y" + r.anno + "m" + String(r.mese).padStart(2, "0"));
+  }
+  store.nuovo = false;
+  const last = ok[ok.length - 1].r; store.current = last.anno;
+  location.hash = slug(last.mese); route();
+  note(`Importato: ${ok.map((x) => MESI[x.r.mese - 1] + " " + x.r.anno).join(", ")}. Se hai chiesto il rimborso del pasto per una trasferta (MIS), spunta "Rimb. pasto".`, false, [["Annulla importazione", () => {
+    for (const u of undo || []) { store.years[u.anno].mesi[u.m] = u.data; markDirty("y" + u.anno + "m" + String(u.m).padStart(2, "0")); }
+    undo = null; note("Importazione annullata."); route();
+  }]]);
+});
+
+/* ---------------- altre azioni ---------------- */
+$("#altro").addEventListener("change", (ev) => { const v = ev.target.value; ev.target.value = ""; act(v); });
+document.addEventListener("click", (ev) => { const a = ev.target.closest("[data-act]"); if (a) act(a.dataset.act); });
+/* cancellazione con possibilità di annullare */
+function conAnnulla(msg, anno, prima, mesi) {
+  note(msg, false, [["Annulla", () => {
+    const y = store.years[anno]; if (!y) store.years[anno] = prima; else Object.assign(y, prima);
+    markDirty("y" + anno); for (const m of mesi) markDirty("y" + anno + "m" + String(m).padStart(2, "0"));
+    note("Cancellazione annullata."); route();
+  }]]);
+}
+async function cancellaMese(m) {
+  const st = cur(), mm = st.mesi[m], n = Object.keys(mm.giorni).length;
+  if (!n && !mm.banca) { note(`${MESI[m - 1]} ${st.anno} non contiene dati da cancellare.`); return; }
+  const ok = await dialog(`<h2>Cancellare ${MESI[m - 1].toLowerCase()} ${st.anno}?</h2><p>Vengono cancellati timbrature, codici e orari dalle/alle di ${n} ${n === 1 ? "giorno" : "giorni"}${mm.banca ? " e le ore in banca ore del mese" : ""}.</p><p class="muted">Restano i giorni di rientro, i parametri e il monte ore. Potrai annullare subito dopo.</p>`, [["Annulla", null], ["Cancella il mese", true, true]]);
+  if (!ok) return;
+  const prima = clone(st);
+  mm.giorni = {}; mm.banca = null; markMonth(m); render("mese", m);
+  conAnnulla(`${MESI[m - 1]} ${st.anno} cancellato.`, st.anno, prima, [m]);
+}
+async function cancellaAnno() {
+  const st = cur(), a = st.anno, pieni = Object.values(st.mesi).filter((x) => Object.keys(x.giorni).length).length;
+  const r = await dialog(`<h2>Cancellare i dati del ${a}?</h2><div class="dlgopt">
+    <label><input type="radio" name="ca" value="mesi" checked><span><b>Solo i mesi</b><br><span class="muted">Cancella timbrature, codici e banca ore di tutti i mesi (${pieni} compilati). Restano giorni di rientro, monte ore e parametri.</span></span></label>
+    <label><input type="radio" name="ca" value="tutto"><span><b>Tutto l'anno</b><br><span class="muted">Riporta il ${a} come nuovo: mesi vuoti, monte ore e parametri iniziali${Object.keys(store.years).length > 1 ? `, oppure elimina l'anno se ne hai altri` : ""}.</span></span></label></div>
+    <p class="muted">Gli altri anni non cambiano. Potrai annullare subito dopo; per sicurezza puoi prima salvare una copia.</p>`, [["Annulla", null], ["Salva prima una copia", "backup"], ["Cancella", "go", true]]);
+  if (r === "backup") { await act("backup"); return; }
+  if (r !== "go") return;
+  const tipo = document.querySelector('input[name="ca"]:checked')?.value || "mesi";
+  const prima = clone(st), mesi = [...Array(12)].map((_, i) => i + 1);
+  if (tipo === "mesi") { for (const m of mesi) { st.mesi[m].giorni = {}; st.mesi[m].banca = null; markMonth(m); } }
+  else if (Object.keys(store.years).length > 1) {
+    delete store.years[a]; store.current = Math.max(...Object.keys(store.years).map(Number));
+    if (db && uid) for (const k of ["y" + a, ...mesi.map((m) => "y" + a + "m" + String(m).padStart(2, "0"))]) { dirty.delete(k); try { await db.doc(`data/users/${uid}/${k}`).delete(); } catch (e) {} }
+    saveLocal(); flush(); location.hash = "anno"; route();
+    note(`Anno ${a} eliminato.`, false, [["Annulla", () => { store.years[a] = prima; store.current = a; markDirty("y" + a); for (const m of mesi) markMonth(m); note("Cancellazione annullata."); route(); }]]);
+    return;
+  } else { const nuovo = newYear(a); Object.keys(st).forEach((k) => delete st[k]); Object.assign(st, nuovo); markYear(); for (const m of mesi) markMonth(m); }
+  location.hash = "anno"; route();
+  conAnnulla(`Dati del ${a} cancellati.`, a, prima, mesi);
+}
+async function act(v) {
+  if (v === "clearmonth") { if (VIEW.v === "mese") cancellaMese(VIEW.m); else note("Apri prima il mese da cancellare, poi scegli di nuovo «Cancella i dati del mese».", true); return; }
+  if (v === "clearyear") { cancellaAnno(); return; }
+  if (v === "soloattn") { soloAttn = !soloAttn; $("#days").classList.toggle("solo", soloAttn); $("#kAttn").classList.toggle("on", soloAttn); return; }
+  if (v === "extra") { extraOn = !$("#days").querySelector('th[data-x="E3"]'); render("mese", VIEW.m); return; }
+  if (v === "rieall") { const box = document.querySelector('[data-rie="all-p"]'), st = cur(), val = readPicker(box); if (!val) { note("Scegli il secondo giorno di rientro.", true); return; } const from = +$("#rieDa").value; for (let k = from; k <= 12; k++) { st.mesi[k].rientri = val; markMonth(k); } render("anno", 0); note(`Giorni di rientro "${val}" applicati da ${MESI[from - 1].toLowerCase()} a dicembre ${st.anno}.`); }
+  else if (v === "xlsx") $("#xlsxIn").click();
+  else if (v === "restore") $("#restoreIn").click();
+  else if (v === "backup") save(`Cartellino presenze backup ${new Date().toLocaleDateString("it-IT").replace(/\//g, "-")}.json`, JSON.stringify(store, null, 1));
+  else if (v === "export") exportMonth();
+  else if (v === "newyear") creaAnno(Math.max(...Object.keys(store.years).map(Number)) + 1);
+}
+async function creaAnno(a) {
+  const prev = store.years[a - 1];
+  let html;
+  if (prev) {
+    const Y = E.calcYear(prev), MO = E.calcMonte(prev, Y, 12);
+    const fe = Math.round(((MO.FER?.L || 0) + (MO.FAP?.L || 0)) * 100) / 100, sd = Math.min(0, Y.months[11].sum.sal);
+    html = `<h2>Creare il ${a}?</h2><ul><li>Ferie anni precedenti: <b>${dec(fe)}</b> giorni (residuo ${a - 1})</li><li>Saldo negativo di dicembre ${a - 1}: <b>${hm(sd)}</b></li><li>Banca ore azzerata, permessi annuali pieni, mesi vuoti</li><li>Giorni di rientro come dicembre ${a - 1}: <b>${esc(prev.mesi[12].rientri)}</b></li></ul><p class="muted">Il ${a - 1} resta com'è.${Y.meseRif < 12 ? " Attenzione: dicembre non è ancora compilato." : ""}</p>`;
+  } else html = `<h2>Creare il ${a}?</h2><p>Anno vuoto con le regole e i codici del ${store.current}. Ferie anni precedenti, saldo iniziale e banca ore si impostano nel monte ore e nei parametri.</p>`;
+  const ok = await dialog(html, [["Annulla", null], ["Crea il " + a, true, true]]);
+  if (!ok) return;
+  const y = prev ? newYear(a, prev) : newYear(a);
+  if (!prev) { const c = cur(); y.params = clone(c.params); y.params.SaldoIniziale = 0; y.params.BancaIniziale = 0; y.codes = clone(c.codes); y.fest = clone(c.fest); }
+  store.years[a] = y; store.current = a; store.nuovo = false;
+  markDirty("y" + a); for (let m = 1; m <= 12; m++) markMonth(m);
+  location.hash = "anno"; route(); note(`Anno ${a} creato. Imposta qui sotto i giorni di rientro se cambiano.`);
+}
+let downloads;
+async function save(name, data) {
+  downloads = downloads === undefined ? (window.claude ? await window.claude.use("downloads").catch(() => null) : null) : downloads;
+  if (!downloads) {
+    if (window.claude) { note("Il salvataggio di file non è disponibile qui: apri l'app su claude.ai da computer.", true); return; }
+    /* versione PWA: scarica il file dal browser */
+    const type = name.endsWith(".json") ? "application/json" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    const url = URL.createObjectURL(new Blob([data], { type })), a = document.createElement("a");
+    a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+    if (name.endsWith(".json")) { try { localStorage.setItem(LS + ":backup", String(Date.now())); } catch (e) {} }
+    note("File scaricato: " + name); return;
+  }
+  try { await downloads.save({ filename: name, data }); note("File salvato: " + name); }
+  catch (e) { if (e && e.code !== "declined") note("File non salvato (" + (e.message || e.code) + ").", true); }
+}
+$("#restoreIn").addEventListener("change", async (ev) => {
+  const f = ev.target.files[0]; ev.target.value = ""; if (!f) return;
+  try {
+    const s = JSON.parse(await f.text()); if (!s.years) throw new Error("file non valido");
+    const ok = await dialog(`<h2>Ripristinare la copia?</h2><p>Anni nella copia: ${esc(Object.keys(s.years).join(", "))}. Sostituiscono quelli attuali con lo stesso anno.</p>`, [["Annulla", null], ["Ripristina", true, true]]);
+    if (!ok) return;
+    for (const [a, y] of Object.entries(s.years)) store.years[a] = y;
+    store.current = +Object.keys(s.years).sort().pop(); store.nuovo = false; markAll(); route(); note("Copia ripristinata.");
+  } catch (e) { note("Non riesco a leggere la copia: " + e.message, true); }
+});
+
+/* importazione dal file Excel del cartellino (v2.x) */
+$("#xlsxIn").addEventListener("change", async (ev) => {
+  const f = ev.target.files[0]; ev.target.value = ""; if (!f) return;
+  if (!window.XLSX) { note("Il lettore Excel non si è caricato: ricarica la pagina.", true); return; }
+  try {
+    note("Lettura del file Excel…");
+    const wb = XLSX.read(await f.arrayBuffer(), { cellFormula: true, cellNF: false, bookVBA: false });
+    const { anno, y, nMesi } = window.XlsImport.fromWorkbook(wb, newYear, store.current);
+    note("");
+    const ok = await dialog(`<h2>Importare l'anno ${anno}?</h2><p>Trovati ${nMesi} mesi compilati, ${y.codes.length} codici giustificativo e il monte ore.${store.years[anno] ? ` <b>Sostituisce i dati ${anno} già presenti nell'app.</b>` : ""}</p>`, [["Annulla", null], ["Importa", true, true]]);
+    if (!ok) return;
+    store.years[anno] = y; store.current = anno; store.nuovo = false; markAll(); location.hash = "anno"; route(); note(`Anno ${anno} importato dal file Excel: ${nMesi} mesi.`);
+  } catch (e) { note("Non riesco a leggere il file Excel: " + e.message, true); }
+});
+
+/* esportazione del mese in Excel (solo valori) */
+function exportMonth() {
+  if (!window.XLSX) { note("Il modulo Excel non si è caricato: ricarica la pagina.", true); return; }
+  const st = cur(), Y = E.calcYear(st), m = VIEW.v === "mese" ? VIEW.m : Y.meseRif, mr = Y.months[m - 1], s = mr.sum;
+  const rows = [[`Cartellino presenze ${MESI[m - 1]} ${st.anno}`], [`Rientri: ${st.mesi[m].rientri}`], [],
+    ["Giorno", "Gg", "Festività", "Cod.", "Dalle", "Alle", "E1", "U1", "E2", "U2", "E3", "U3", "E4", "U4", "Rimb. pasto", "Dovuto", "Pausa", "Timbrato", "Saldo mattina", "Saldo pomeriggio", "Saldo giorno", "ADG", "PNR", "Buono", "Uscita prevista", "Note"]];
+  for (const r of mr.days) { const i = r.inp || {}; rows.push([r.d, r.ggNome, r.fest, r.D, hhmm(i.F), hhmm(i.G), ...CAMPI.map(([f]) => hhmm(i[f])), i.P ? "sì" : "", r.dov ? hm(r.dov) : "", r.pausaShow !== null ? hm(r.pausaShow) : "", r.prest ? hm(r.prest) : "", r.sm ? hm(r.sm) : "", r.sp ? hm(r.sp) : "", r.sg ? hm(r.sg) : "", r.adgt ? hm(r.adgt) : "", r.pnr ? hm(r.pnr) : "", r.buono ? 1 : "", r.uscitaPrevista !== null ? hhmm(r.uscitaPrevista) : "", r.anomalie.join("; ")]); }
+  rows.push([], ["Riepilogo"], ["Ore dovute", hm(s.dov)], ["Ore timbrate", hm(s.prest)], ["Ore in eccesso", hm(s.ecc)], ["Ore in meno", hm(s.deb)], ["Saldo negativo riportato", hm(s.prev)], ["SALDO MESE", hm(s.sal)], ["Banca ore", hm(s.banca)], ["Straordinario", hm(s.str)], ["ADG", hm(s.adg)], ["PNR", hm(s.pnr)], ["PNR da recuperare", hm(s.prr)], ["Buoni pasto", s.buoni]);
+  const MO = E.calcMonte(st, Y, m);
+  const mrow = [[`Monte ore a fine ${MESI[m - 1]} ${st.anno}`], [], ["Codice", "Descrizione", "Unità", "Maturati", "Nel mese", "Totale da gennaio", "Residui"]];
+  for (const r of Object.values(MO)) mrow.push([r.cod, r.des, r.uni, r.H ?? "", r.J, r.K, r.L ?? ""]);
+  const wb = XLSX.utils.book_new();
+  const ws1 = XLSX.utils.aoa_to_sheet(rows); ws1["!cols"] = [{ wch: 7 }, { wch: 4 }, { wch: 14 }, { wch: 6 }, ...Array(10).fill({ wch: 7 }), { wch: 6 }, ...Array(10).fill({ wch: 8 }), { wch: 9 }, { wch: 60 }];
+  XLSX.utils.book_append_sheet(wb, ws1, `${MESI[m - 1]} ${st.anno}`);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(mrow), "Monte ore");
+  const out = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+  save(`Cartellino presenze ${MESI[m - 1]} ${st.anno}.xlsx`, out);
+}
+
+load();
+}
