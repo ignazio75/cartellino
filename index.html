@@ -68,6 +68,8 @@ main{padding:0 max(3vw,14px) 60px;max-width:1500px;margin:0 auto}
 .today .sub{font-size:13px;color:var(--soft);margin-top:2px}
 .today .note{color:var(--soft)}
 .today .timbra{align-self:flex-start;min-height:48px;font-size:17px;background:var(--slab);color:#fff;border-color:var(--slab);margin:4px 0 6px}
+.btn.drv{font-size:14px;color:var(--pri);border-color:var(--pri-line)}.btn.drv.err{color:var(--red);border-color:var(--red)}
+.today .timbra.sec{background:var(--surf);color:var(--pri);border-color:var(--pri-line);font-size:15px;min-height:42px}
 .today .ents{display:flex;flex-wrap:wrap;gap:8px 16px}.today .ent{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600}
 .today .ent input{width:72px;min-height:38px;border-radius:8px;border:0;background:var(--pri-bg);color:var(--pri);text-align:center;font-size:18px;font-weight:700}
 .today .ent input::placeholder{color:var(--pri);opacity:.5}
@@ -247,13 +249,17 @@ dialog.giorno{max-width:min(820px,96vw)}
       <select id="anno" class="btn" aria-label="Anno"></select>
       <label class="btn pri" for="pdf" style="display:inline-flex;align-items:center">Carica PDF SAP</label>
       <input id="pdf" type="file" accept="application/pdf" multiple hidden>
+      <button id="drive" class="btn drv" type="button" hidden></button>
       <button id="tema" class="btn" type="button" aria-label="Tema chiaro o scuro" title="Tema chiaro / scuro / automatico">☀︎ Chiaro</button>
       <select id="altro" class="btn" aria-label="Altre azioni">
         <option value="">Altro…</option>
         <option value="xlsx">Importa dal file Excel</option>
         <option value="export">Esporta il mese in Excel</option>
         <option value="backup">Salva una copia (backup)</option>
-        <option value="restore">Ripristina una copia</option>
+        <option value="drive">Google Drive: sincronizza / collega</option>
+        <option value="send">Invia copia all'altro dispositivo…</option>
+        <option value="merge">Unisci una copia (sincronizza)…</option>
+        <option value="restore">Ripristina una copia (sostituisce)</option>
         <option value="newyear">Crea l'anno successivo</option>
         <option value="clearmonth">Cancella i dati del mese…</option>
         <option value="clearyear">Cancella i dati dell'anno…</option>
@@ -279,6 +285,8 @@ dialog.giorno{max-width:min(820px,96vw)}
 <script src="lib/pdf.worker.min.js"></script>
 <script src="lib/xlsx.full.min.js"></script>
 <script>(function(){var t="light";try{t=localStorage.getItem("cartellino-tema")||"light"}catch(e){}if(t!=="auto")document.documentElement.dataset.theme=t;})();</script>
+<script src="config.js"></script>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 <script>window.PWA = true; if ("serviceWorker" in navigator && location.protocol !== "file:") addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));</script>
 <script src="defaults.js"></script>
 <script src="engine.js"></script>

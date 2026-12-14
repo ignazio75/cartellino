@@ -40,3 +40,12 @@ I dati inseriti restano sul dispositivo di chi la usa.
 4) AGGIORNARE L'APP
 Sostituisci i file su GitHub e in sw.js aumenta il numero: VERSIONE = "cartellino-v3".
 All'apertura successiva (con internet) l'app si aggiorna. I dati non si perdono.
+
+5) SINCRONIZZAZIONE CON GOOGLE DRIVE (facoltativa)
+Le timbrature vengono salvate in UN SOLO file ("cartellino-presenze.json") nella cartella
+riservata all'app sul tuo Google Drive, riscritto a ogni sincronizzazione.
+Serve un "ID client OAuth" di Google (vedi istruzioni nella chat). Puoi:
+- scriverlo in config.js  ->  window.CARTELLINO_CONFIG = { googleClientId: "....apps.googleusercontent.com" };
+  (vale per tutti quelli che usano il tuo link)
+- oppure inserirlo nell'app: Parametri > Sincronizzazione con Google Drive.
+Poi: Parametri > Collega Google Drive, su ogni dispositivo, con lo stesso account Google.

@@ -44,9 +44,12 @@ function markDirty(key) {
   /* il primo salvataggio di un mese porta con sé anche le impostazioni dell'anno */
   const a = +key.slice(1, 5); if (key.length > 5 && !anniSalvati.has(a)) { anniSalvati.add(a); dirty.add("y" + a); }
   dirty.add(key); saveLocal(); clearTimeout(flushTimer); flushTimer = setTimeout(flush, 700); }
-function markYear() { markDirty("y" + store.current); }
+function markYear() { const y = cur(); if (y) y.mody = Date.now(); markDirty("y" + store.current); }
+/* orari di modifica, per unire le copie di telefono e PC giorno per giorno */
+function tocca(mm, d) { (mm.mod = mm.mod || {})[d] = Date.now(); }
+function toccaMese(mm) { mm.modm = Date.now(); }
 function markMonth(m) { markDirty("y" + store.current + "m" + String(m).padStart(2, "0")); }
-function saveLocal() { try { localStorage.setItem(LS, JSON.stringify(store)); } catch (e) {} }
+function saveLocal() { try { localStorage.setItem(LS, JSON.stringify(store)); } catch (e) {} if (window.Drive) Drive.modificato(); }
 function docFor(key) {
   const a = +key.slice(1, 5), y = store.years[a]; if (!y) return null;
   if (key.length > 5) { const m = +key.slice(6); return { anno: a, m, data: y.mesi[m] }; }
@@ -233,7 +236,7 @@ async function timbraOra() {
   if (!nx) { note("Oggi sono già piene tutte e 4 le coppie di entrata/uscita.", true); return; }
   const last = ORDINE.slice().reverse().find(([f]) => g[f] !== undefined);
   if (last && g[last[0]] > min) { note(`L'ultima timbratura di oggi (${hhmm(g[last[0]])}) è dopo l'ora attuale: controlla gli orari.`, true); return; }
-  g[nx[0]] = min; store.current = t.y; store.nuovo = false;
+  g[nx[0]] = min; tocca(mm, t.d); store.current = t.y; store.nuovo = false;
   markDirty("y" + t.y + "m" + String(t.m).padStart(2, "0"));
   if (location.hash !== "#" + slug(t.m)) location.hash = slug(t.m); else render("mese", t.m);
   setTimeout(() => note(`Timbrata ${nx[1]} alle ${hhmm(min)}.`, false, [["Annulla", () => { delete g[nx[0]]; if (!Object.keys(g).length) delete mm.giorni[t.d]; markDirty("y" + t.y + "m" + String(t.m).padStart(2, "0")); note("Timbratura annullata."); route(); }]]), 0);
@@ -242,7 +245,7 @@ function oggiCard(st, mr, m) {
   const t = oggi(); if (t.y !== st.anno || t.m !== m) return "";
   const r = mr.days[t.d - 1], i = r.inp || {};
   const head = `<span class="lab">Oggi · ${r.ggNome} ${t.d} ${MESI[m - 1].toLowerCase()}${r.rie ? " · rientro" : ""}</span>`;
-  if (r.dov === 0) return `<div class="today">${head}<span class="big">—</span><span class="note">Giornata non lavorativa${r.fest ? ": " + esc(r.fest) : ""}</span></div>`;
+  if (r.dov === 0 && !(r.inp && Object.keys(r.inp).length)) return `<div class="today">${head}<span class="big">—</span><span class="note">Giornata non lavorativa${r.fest ? ": " + esc(r.fest) : ""}</span>${timbraBtn(i).replace('class="btn timbra"', 'class="btn timbra sec"').replace("adesso", "comunque")}</div>`;
   if (r.giust) return `<div class="today">${head}<span class="big">${esc(r.D)}</span><span class="note">Giornata giustificata</span></div>`;
   const uscito = r.inp && [i.O, i.M, i.K, i.I].find((x) => x !== undefined && x !== null);
   return `<div class="today">${head}
@@ -356,7 +359,7 @@ document.addEventListener("change", (ev) => {
   const t = ev.target;
   if (t.dataset && t.dataset.d && VIEW.v === "mese") {
     const st = cur(), mm = st.mesi[VIEW.m], d = +t.dataset.d, f = t.dataset.f;
-    const g = (mm.giorni[d] = mm.giorni[d] || {});
+    const g = (mm.giorni[d] = mm.giorni[d] || {}); tocca(mm, d);
     if (f === "D") { if (t.value) g.D = t.value; else delete g.D; }
     else if (f === "P") { if (t.checked) g.P = true; else delete g.P; }
     else {
@@ -373,16 +376,17 @@ document.addEventListener("change", (ev) => {
     const key = box.dataset.rie, val = readPicker(box);
     if (val === null || key === "all-p") { const tmp = document.createElement("div"); tmp.innerHTML = rientriPicker(key, val || box.querySelector('[data-rp="g1"]').value, val === null); box.replaceWith(tmp.firstChild); return; }
     const st = cur();
-    if (key === "all") { const from = +($("#rieDa")?.value || 1); for (let k = from; k <= 12; k++) { st.mesi[k].rientri = val; markMonth(k); } render("anno", 0); note(`Giorni di rientro "${val}" applicati da ${MESI[from - 1].toLowerCase()} a dicembre ${st.anno}.`); return; }
+    if (key === "all") { const from = +($("#rieDa")?.value || 1); for (let k = from; k <= 12; k++) { st.mesi[k].rientri = val; toccaMese(st.mesi[k]); markMonth(k); } render("anno", 0); note(`Giorni di rientro "${val}" applicati da ${MESI[from - 1].toLowerCase()} a dicembre ${st.anno}.`); return; }
     const m = +key.slice(1);
     if (VIEW.v !== "mese" || m === 12) { st.mesi[m].rientri = val; markMonth(m); render(VIEW.v, VIEW.m); return; }
     dialog(`<h2>Giorni di rientro: ${esc(val)}</h2><p>${esc(orarioRie(st, val))}.</p><p>Applicare solo a ${MESI[m - 1].toLowerCase()} o anche ai mesi successivi fino a dicembre?</p>`, [["Annulla", null], ["Solo questo mese", "one"], ["Da questo mese in poi", "all", true]]).then((r) => {
-      if (r) for (let k = m; k <= (r === "all" ? 12 : m); k++) { st.mesi[k].rientri = val; markMonth(k); }
+      if (r) for (let k = m; k <= (r === "all" ? 12 : m); k++) { st.mesi[k].rientri = val; toccaMese(st.mesi[k]); markMonth(k); }
       render("mese", m);
     });
     return;
   }
-  if (t.id === "banca") { const st = cur(), v = toMin(t.value); if (Number.isNaN(v)) { note("Ore non valide: scrivi ad esempio 2:30.", true); return; } st.mesi[VIEW.m].banca = v; markMonth(VIEW.m); refreshMonth(); return; }
+  if (t.id === "driveId" && window.Drive) { Drive.setClientId(t.value); note("ID client salvato. Ora tocca «Collega Google Drive»."); return; }
+  if (t.id === "banca") { const st = cur(), v = toMin(t.value); if (Number.isNaN(v)) { note("Ore non valide: scrivi ad esempio 2:30.", true); return; } st.mesi[VIEW.m].banca = v; toccaMese(st.mesi[VIEW.m]); markMonth(VIEW.m); refreshMonth(); return; }
   if (t.id === "anno") {
     const a = +t.value;
     if (store.years[a]) { store.current = a; saveLocal(); flush(); route(); return; }
@@ -558,7 +562,7 @@ async function codicePiuGiorni() {
     if (!r || r.dov === 0) continue;
     const g = st.mesi[mm].giorni[d] || {};
     if (!sost && Object.keys(g).length) { saltati++; continue; }
-    st.mesi[mm].giorni[d] = { D: cod }; mesi.add(mm); n++;
+    st.mesi[mm].giorni[d] = { D: cod }; tocca(st.mesi[mm], d); mesi.add(mm); n++;
   }
   for (const mm of mesi) markMonth(mm);
   render(VIEW.v, VIEW.m);
@@ -646,7 +650,11 @@ const PT = [["DovutoStd", "Orario nei giorni senza rientro (con 1 rientro)", "ti
   ["GiorniPomNoPausa", "Giorni senza pausa con ore dopo le 15 valide (es. Ve)", "text"]];
 function paramView(st) {
   const P = st.params;
-  return `<section class="sec"><h2>Regole di calcolo</h2><p class="muted">Le stesse del file Excel, già allineate ai cartellini SAP. Cambiale solo se cambiano le regole dell'ente.</p>
+  const drv = window.Drive ? `<section class="sec"><h2>Sincronizzazione con Google Drive</h2>
+  <p class="muted">Le timbrature vengono salvate in un unico file nella cartella riservata all'app sul tuo Google Drive, riscritto a ogni sincronizzazione. Telefono e PC collegati allo stesso account Google si aggiornano da soli quando l'app è aperta.</p>
+  <div class="pgrid"><label>ID client Google (termina con .apps.googleusercontent.com)<input id="driveId" value="${esc(Drive.clientId())}" ${window.CARTELLINO_CONFIG && window.CARTELLINO_CONFIG.googleClientId ? "readonly" : ""} placeholder="123456-abc.apps.googleusercontent.com" style="grid-column:1/-1"></label></div>
+  <p style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px">${Drive.attivo() ? `<button class="btn pri" data-act="drive">Sincronizza ora</button><button class="btn" data-act="drivestop">Scollega</button>` : `<button class="btn pri" data-act="drive">Collega Google Drive</button>`}<span class="muted" id="driveStato">${esc(Drive.stato())}</span></p></section>` : "";
+  return drv + `<section class="sec"><h2>Regole di calcolo</h2><p class="muted">Le stesse del file Excel, già allineate ai cartellini SAP. Cambiale solo se cambiano le regole dell'ente.</p>
   <div class="pgrid">${PT.map(([k, l, t]) => `<label>${esc(l)}<input data-p="${k}" data-t="${t}" ${t === "time" ? `class="tm" inputmode="numeric" value="${hhmm(P[k])}"` : `${t === "num" ? 'inputmode="decimal"' : ""} value="${esc(P[k] ?? "")}"`}></label>`).join("")}</div></section>
   <section class="sec"><h2>Festività</h2><p class="muted">Pasquetta si calcola da sola. Aggiungi le festività locali che ti riguardano.</p><div class="scroll"><table class="t"><thead><tr><th>Festività</th><th>Mese</th><th>Giorno</th></tr></thead><tbody>
   ${[...st.fest, { nome: "", m: "", d: "" }].map((f, i) => `<tr><td><input style="text-align:left" data-fe="${i}.nome" value="${esc(f.nome)}" aria-label="Nome festività"></td><td><input data-fe="${i}.m" inputmode="numeric" value="${esc(f.m)}" aria-label="Mese"></td><td><input data-fe="${i}.d" inputmode="numeric" value="${esc(f.d)}" aria-label="Giorno"></td></tr>`).join("")}</tbody></table></div></section>
@@ -694,7 +702,9 @@ $("#pdf").addEventListener("change", async (ev) => {
     if (!y) { const prev = store.years[r.anno - 1]; y = store.years[r.anno] = newYear(r.anno, prev); markDirty("y" + r.anno); }
     const mm = y.mesi[r.mese]; undo.push({ anno: r.anno, m: r.mese, data: clone(mm) });
     if (x.sd && Object.keys(x.sd).length) mm.sap = Object.fromEntries(Object.entries(x.sd).map(([d, v]) => [d, [v.m, v.p]]));
+    toccaMese(mm);
     for (const [d, v] of Object.entries(r.days)) {
+      if (v.visto) tocca(mm, d);
       if (!v.visto) continue;
       const g = mm.giorni[d] || {};
       for (const [f] of CAMPI) delete g[f];
@@ -730,7 +740,7 @@ async function cancellaMese(m) {
   const ok = await dialog(`<h2>Cancellare ${MESI[m - 1].toLowerCase()} ${st.anno}?</h2><p>Vengono cancellati timbrature, codici e orari dalle/alle di ${n} ${n === 1 ? "giorno" : "giorni"}${mm.banca ? " e le ore in banca ore del mese" : ""}.</p><p class="muted">Restano i giorni di rientro, i parametri e il monte ore. Potrai annullare subito dopo.</p>`, [["Annulla", null], ["Cancella il mese", true, true]]);
   if (!ok) return;
   const prima = clone(st);
-  mm.giorni = {}; mm.banca = null; delete mm.sap; markMonth(m); render("mese", m);
+  for (const d of Object.keys(mm.giorni)) tocca(mm, d); mm.giorni = {}; mm.banca = null; delete mm.sap; toccaMese(mm); markMonth(m); render("mese", m);
   conAnnulla(`${MESI[m - 1]} ${st.anno} cancellato.`, st.anno, prima, [m]);
 }
 async function cancellaAnno() {
@@ -743,7 +753,7 @@ async function cancellaAnno() {
   if (r !== "go") return;
   const tipo = document.querySelector('input[name="ca"]:checked')?.value || "mesi";
   const prima = clone(st), mesi = [...Array(12)].map((_, i) => i + 1);
-  if (tipo === "mesi") { for (const m of mesi) { st.mesi[m].giorni = {}; st.mesi[m].banca = null; delete st.mesi[m].sap; markMonth(m); } }
+  if (tipo === "mesi") { for (const m of mesi) { for (const d of Object.keys(st.mesi[m].giorni)) tocca(st.mesi[m], d); st.mesi[m].giorni = {}; st.mesi[m].banca = null; delete st.mesi[m].sap; toccaMese(st.mesi[m]); markMonth(m); } }
   else if (Object.keys(store.years).length > 1) {
     delete store.years[a]; store.current = Math.max(...Object.keys(store.years).map(Number));
     if (db && uid) for (const k of ["y" + a, ...mesi.map((m) => "y" + a + "m" + String(m).padStart(2, "0"))]) { dirty.delete(k); try { await db.doc(`data/users/${uid}/${k}`).delete(); } catch (e) {} }
@@ -758,15 +768,19 @@ async function act(v) {
   if (v === "clearmonth") { if (VIEW.v === "mese") cancellaMese(VIEW.m); else note("Apri prima il mese da cancellare, poi scegli di nuovo «Cancella i dati del mese».", true); return; }
   if (v === "clearyear") { cancellaAnno(); return; }
   if (v === "timbra") { timbraOra(); return; }
+  if (v === "drivestop") { if (window.Drive) Drive.scollega(); render("param", 0); return; }
   if (v === "vaioggi") { vaiOggi(); return; }
   if (v === "piugiorni") { codicePiuGiorni(); return; }
   if (v === "gprev" || v === "gnext") { const nd = pannello + (v === "gprev" ? -1 : 1); if (nd >= 1 && nd <= E.daysInMonth(cur().anno, VIEW.m)) { pannello = nd; disegnaPannello(true); } return; }
   if (v === "gchiudi") { $("#dlg").close(); render("mese", VIEW.m); return; }
   if (v === "soloattn") { soloAttn = !soloAttn; $("#days").classList.toggle("solo", soloAttn); $("#kds").classList.toggle("solo", soloAttn); $("#kAttn").classList.toggle("on", soloAttn); return; }
   if (v === "extra") { extraOn = !$("#days").querySelector('th[data-x="E3"]'); render("mese", VIEW.m); return; }
-  if (v === "rieall") { const box = document.querySelector('[data-rie="all-p"]'), st = cur(), val = readPicker(box); if (!val) { note("Scegli il secondo giorno di rientro.", true); return; } const from = +$("#rieDa").value; for (let k = from; k <= 12; k++) { st.mesi[k].rientri = val; markMonth(k); } render("anno", 0); note(`Giorni di rientro "${val}" applicati da ${MESI[from - 1].toLowerCase()} a dicembre ${st.anno}.`); }
+  if (v === "rieall") { const box = document.querySelector('[data-rie="all-p"]'), st = cur(), val = readPicker(box); if (!val) { note("Scegli il secondo giorno di rientro.", true); return; } const from = +$("#rieDa").value; for (let k = from; k <= 12; k++) { st.mesi[k].rientri = val; toccaMese(st.mesi[k]); markMonth(k); } render("anno", 0); note(`Giorni di rientro "${val}" applicati da ${MESI[from - 1].toLowerCase()} a dicembre ${st.anno}.`); }
   else if (v === "xlsx") $("#xlsxIn").click();
-  else if (v === "restore") $("#restoreIn").click();
+  else if (v === "restore") { unisci = false; $("#restoreIn").click(); }
+  else if (v === "merge") { unisci = true; $("#restoreIn").click(); }
+  else if (v === "send") inviaCopia();
+  else if (v === "drive") { if (!window.Drive) note("La sincronizzazione con Google Drive è disponibile nella versione installabile (PWA).", true); else if (Drive.attivo()) Drive.sincronizza(true); else Drive.collega(); }
   else if (v === "backup") save(`Cartellino presenze backup ${new Date().toLocaleDateString("it-IT").replace(/\//g, "-")}.json`, JSON.stringify(store, null, 1));
   else if (v === "export") exportMonth();
   else if (v === "newyear") creaAnno(Math.max(...Object.keys(store.years).map(Number)) + 1);
@@ -804,14 +818,67 @@ async function save(name, data) {
 }
 $("#restoreIn").addEventListener("change", async (ev) => {
   const f = ev.target.files[0]; ev.target.value = ""; if (!f) return;
-  try {
-    const s = JSON.parse(await f.text()); if (!s.years) throw new Error("file non valido");
-    const ok = await dialog(`<h2>Ripristinare la copia?</h2><p>Anni nella copia: ${esc(Object.keys(s.years).join(", "))}. Sostituiscono quelli attuali con lo stesso anno.</p>`, [["Annulla", null], ["Ripristina", true, true]]);
-    if (!ok) return;
-    for (const [a, y] of Object.entries(s.years)) store.years[a] = y;
-    store.current = +Object.keys(s.years).sort().pop(); store.nuovo = false; markAll(); route(); note("Copia ripristinata.");
-  } catch (e) { note("Non riesco a leggere la copia: " + e.message, true); }
+  let inc;
+  try { inc = JSON.parse(await f.text()); if (!inc.years) throw new Error("file non valido"); }
+  catch (e) { note("Non riesco a leggere la copia: " + e.message, true); return; }
+  if (unisci) { unisciCopia(inc, f.name); return; }
+  const ok = await dialog(`<h2>Ripristinare la copia?</h2><p>Anni nella copia: ${esc(Object.keys(inc.years).join(", "))}. <b>Sostituiscono</b> quelli attuali con lo stesso anno.</p><p class="muted">Per aggiungere solo le timbrature nuove senza perdere quelle di questo dispositivo usa invece «Unisci una copia (sincronizza)».</p>`, [["Annulla", null], ["Ripristina", true, true]]);
+  if (!ok) return;
+  for (const [a, y] of Object.entries(inc.years)) store.years[a] = y;
+  store.current = +Object.keys(inc.years).sort().pop(); store.nuovo = false; markAll(); route(); note("Copia ripristinata.");
 });
+
+/* ---------- sincronizzazione tra dispositivi: invia e unisci ---------- */
+let unisci = false;
+async function inviaCopia() {
+  const ora = new Date(), nome = `Cartellino presenze ${ora.toLocaleDateString("it-IT").replace(/\//g, "-")} ${String(ora.getHours()).padStart(2, "0")}.${String(ora.getMinutes()).padStart(2, "0")}.json`;
+  const testo = JSON.stringify(store);
+  try {
+    const file = new File([testo], nome, { type: "application/json" });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: "Cartellino presenze", text: "Copia del cartellino da unire sull'altro dispositivo (Altro… → Unisci una copia)." });
+      try { localStorage.setItem(LS + ":backup", String(Date.now())); } catch (e) {}
+      note("Copia inviata. Sull'altro dispositivo apri il file con «Altro… → Unisci una copia (sincronizza)».");
+      return;
+    }
+  } catch (e) { if (e && e.name === "AbortError") return; }
+  await save(nome, testo);
+  note("Copia salvata come file. Spostala sull'altro dispositivo (email, OneDrive, Google Drive…) e aprila con «Altro… → Unisci una copia (sincronizza)».");
+}
+function unisciDati(inc) {
+  const riepilogo = [];
+  let nGiorni = 0, nMesi = 0, nAnni = 0;
+  for (const [a, R] of Object.entries(inc.years)) {
+    const L = store.years[a];
+    if (!L) { store.years[a] = R; nAnni++; riepilogo.push(`anno ${a} aggiunto`); markDirty("y" + a); for (let m = 1; m <= 12; m++) markDirty("y" + a + "m" + String(m).padStart(2, "0")); continue; }
+    if ((R.mody || 0) > (L.mody || 0)) { for (const k of ["params", "codes", "fest", "monte"]) if (R[k]) L[k] = R[k]; L.mody = R.mody; riepilogo.push(`impostazioni ${a}`); markDirty("y" + a); }
+    for (let m = 1; m <= 12; m++) {
+      const Lm = L.mesi[m], Rm = R.mesi && R.mesi[m]; if (!Rm) continue;
+      let cambiato = false;
+      if ((Rm.modm || 0) > (Lm.modm || 0)) { Lm.rientri = Rm.rientri; Lm.banca = Rm.banca; if (Rm.sap) Lm.sap = Rm.sap; Lm.modm = Rm.modm; cambiato = true; }
+      else if (Rm.sap && !Lm.sap) { Lm.sap = Rm.sap; cambiato = true; }
+      const giorni = new Set([...Object.keys(Rm.giorni || {}), ...Object.keys(Rm.mod || {}), ...Object.keys(Lm.giorni), ...Object.keys(Lm.mod || {})]);
+      for (const d of giorni) {
+        const tl = (Lm.mod && Lm.mod[d]) || 0, tr = (Rm.mod && Rm.mod[d]) || 0;
+        const lv = Lm.giorni[d], rv = Rm.giorni && Rm.giorni[d];
+        const prendi = tr > tl || (tr === 0 && tl === 0 && !lv && rv);
+        if (!prendi || JSON.stringify(lv || null) === JSON.stringify(rv || null)) continue;
+        if (rv) Lm.giorni[d] = clone(rv); else delete Lm.giorni[d];
+        (Lm.mod = Lm.mod || {})[d] = tr; nGiorni++; cambiato = true;
+      }
+      if (cambiato) { nMesi++; markDirty("y" + a + "m" + String(m).padStart(2, "0")); }
+    }
+  }
+  return { nGiorni, nMesi, nAnni };
+}
+function unisciCopia(inc, nome) {
+  const prima = clone(store);
+  const { nGiorni, nMesi, nAnni } = unisciDati(inc);
+  store.nuovo = false; saveLocal(); flush(); route();
+  const msg = nGiorni || nMesi || nAnni ? `Copia unita: ${nGiorni} ${nGiorni === 1 ? "giorno aggiornato" : "giorni aggiornati"}${nAnni ? `, ${nAnni} ${nAnni === 1 ? "anno aggiunto" : "anni aggiunti"}` : ""}. Per ogni giorno è stata tenuta la versione modificata più di recente.` : "Nessuna differenza: questo dispositivo ha già tutti i dati della copia.";
+  note(msg, false, [["Annulla", () => { store = prima; markAll(); route(); note("Unione annullata."); }]]);
+}
+
 
 /* importazione dal file Excel del cartellino (v2.x) */
 $("#xlsxIn").addEventListener("change", async (ev) => {
@@ -824,6 +891,8 @@ $("#xlsxIn").addEventListener("change", async (ev) => {
     note("");
     const ok = await dialog(`<h2>Importare l'anno ${anno}?</h2><p>Trovati ${nMesi} mesi compilati, ${y.codes.length} codici giustificativo e il monte ore.${store.years[anno] ? ` <b>Sostituisce i dati ${anno} già presenti nell'app.</b>` : ""}</p>`, [["Annulla", null], ["Importa", true, true]]);
     if (!ok) return;
+    const ora = Date.now(); y.mody = ora;
+    for (const mm of Object.values(y.mesi)) { mm.modm = ora; mm.mod = {}; for (const d of Object.keys(mm.giorni)) mm.mod[d] = ora; }
     store.years[anno] = y; store.current = anno; store.nuovo = false; markAll(); location.hash = "anno"; route(); note(`Anno ${anno} importato dal file Excel: ${nMesi} mesi.`);
   } catch (e) { note("Non riesco a leggere il file Excel: " + e.message, true); }
 });
@@ -847,5 +916,136 @@ function exportMonth() {
   save(`Cartellino presenze ${MESI[m - 1]} ${st.anno}.xlsx`, out);
 }
 
+
+/* ================= sincronizzazione con Google Drive (solo PWA) =================
+   Un solo file, "cartellino-presenze.json", nella cartella nascosta dell'app sul Drive dell'utente (appDataFolder):
+   a ogni sincronizzazione si scarica, si unisce giorno per giorno e si RISCRIVE lo stesso file (nessuna copia in più). */
+window.Drive = (() => {
+  if (!window.PWA) return null;
+  const SCOPE = "https://www.googleapis.com/auth/drive.appdata", NOME = "cartellino-presenze.json";
+  const K = "cartellino-drive";
+  let cfg = {}; try { cfg = JSON.parse(localStorage.getItem(K) || "{}"); } catch (e) {}
+  const salvaCfg = () => { try { localStorage.setItem(K, JSON.stringify(cfg)); } catch (e) {} };
+  const clientId = () => (window.CARTELLINO_CONFIG && window.CARTELLINO_CONFIG.googleClientId) || cfg.clientId || "";
+  let token = cfg.token && cfg.scade > Date.now() + 60000 ? cfg.token : null, tc = null, inCorso = false, inAttesa = false, timer = null, stato = "", muto = false;
+  const pronto = () => !!(window.google && google.accounts && google.accounts.oauth2);
+  function mostra(s, err) {
+    stato = s; const b = $("#drive"); if (!b) return;
+    b.hidden = !cfg.attivo; b.textContent = s; b.classList.toggle("err", !!err);
+    const p = $("#driveStato"); if (p) p.textContent = s;
+  }
+  function chiediToken(interattivo) {
+    return new Promise((ok, ko) => {
+      if (!clientId()) return ko(new Error("manca l'ID client Google"));
+      if (!pronto()) return ko(new Error("il servizio di accesso Google non si è caricato (serve internet)"));
+      tc = google.accounts.oauth2.initTokenClient({
+        client_id: clientId(), scope: SCOPE,
+        callback: (r) => {
+          if (r.error) return ko(new Error(r.error_description || r.error));
+          token = r.access_token; cfg.token = token; cfg.scade = Date.now() + (r.expires_in || 3600) * 1000; salvaCfg(); ok(token);
+        },
+        error_callback: (e) => ko(new Error(e && e.type === "popup_closed" ? "accesso annullato" : e && e.type === "popup_failed_to_open" ? "il browser ha bloccato la finestra di Google" : (e && e.message) || "accesso non riuscito")),
+      });
+      tc.requestAccessToken({ prompt: interattivo && !cfg.consenso ? "consent" : "" });
+    });
+  }
+  async function api(url, opt = {}) {
+    const r = await fetch(url, Object.assign({}, opt, { headers: Object.assign({ Authorization: "Bearer " + token }, opt.headers || {}) }));
+    if (r.status === 401) { token = null; cfg.token = null; salvaCfg(); throw Object.assign(new Error("accesso scaduto"), { scaduto: true }); }
+    if (!r.ok) throw new Error("Google Drive ha risposto " + r.status);
+    return r;
+  }
+  async function trova() {
+    if (cfg.fileId) return cfg.fileId;
+    const r = await api("https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&fields=files(id,modifiedTime)&q=" + encodeURIComponent(`name='${NOME}'`));
+    const f = (await r.json()).files || [];
+    cfg.fileId = f.length ? f[0].id : null; salvaCfg(); return cfg.fileId;
+  }
+  async function scarica(id) {
+    try { return await (await api(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`)).json(); }
+    catch (e) { if (/404/.test(e.message)) { cfg.fileId = null; salvaCfg(); return null; } throw e; }
+  }
+  async function carica(id, testo) {
+    if (id) { await api(`https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=media`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: testo }); return id; }
+    const b = "cartellino" + Math.random().toString(36).slice(2);
+    const corpo = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: NOME, parents: ["appDataFolder"] })}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${testo}\r\n--${b}--`;
+    const r = await api("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id", { method: "POST", headers: { "Content-Type": "multipart/related; boundary=" + b }, body: corpo });
+    cfg.fileId = (await r.json()).id; salvaCfg(); return cfg.fileId;
+  }
+  /* scarica → unisce → riscrive lo stesso file */
+  async function sincronizza(interattivo) {
+    if (!cfg.attivo) return;
+    if (inCorso) { inAttesa = true; return; }
+    inCorso = true; clearTimeout(timer);
+    try {
+      if (token && cfg.scade && cfg.scade < Date.now() + 60000) token = null;
+      if (!token) {
+        if (!interattivo || interattivo === "muto") { mostra("☁ Drive: tocca per sincronizzare"); return; }
+        await chiediToken(true); cfg.consenso = true; salvaCfg();
+      }
+      mostra("☁ Drive: sincronizzazione…");
+      let id = await trova(), n = 0;
+      if (id) {
+        const remoto = await scarica(id);
+        if (remoto && remoto.years) {
+          muto = true; let r; try { r = unisciDati(remoto); } finally { muto = false; } n = r.nGiorni + r.nAnni;
+          if (n) { store.nuovo = false; try { localStorage.setItem(LS, JSON.stringify(store)); } catch (e) {} flush(); if (!pannello) route(); }
+        }
+        id = cfg.fileId;
+      }
+      await carica(id, JSON.stringify(store));
+      cfg.ultima = Date.now(); salvaCfg();
+      const ora = new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+      mostra(`☁ Drive: sincronizzato alle ${ora}`);
+      if (n && interattivo !== "muto") note(`Google Drive: ${n} ${n === 1 ? "giorno aggiornato" : "giorni aggiornati"} dall'altro dispositivo.`);
+    } catch (e) {
+      mostra(e.scaduto ? "☁ Drive: tocca per sincronizzare" : "☁ Drive: errore, tocca per riprovare", !e.scaduto);
+      if (interattivo === true && !(e.message || "").includes("annullato")) note("Sincronizzazione con Google Drive non riuscita: " + e.message + ".", true);
+    } finally {
+      inCorso = false;
+      if (inAttesa) { inAttesa = false; timer = setTimeout(() => sincronizza(false), 1500); }
+    }
+  }
+  function modificato() { if (muto) return; if (!cfg.attivo || inCorso) { if (inCorso) inAttesa = true; return; } clearTimeout(timer); mostra("☁ Drive: modifiche da inviare…"); timer = setTimeout(() => sincronizza(false), 4000); }
+  async function collega() {
+    if (!clientId()) { note("Per collegare Google Drive inserisci prima l'ID client in Parametri → Sincronizzazione con Google Drive.", true); location.hash = "parametri"; return; }
+    cfg.attivo = true; salvaCfg(); await sincronizza(true);
+    if (!token) { cfg.attivo = false; salvaCfg(); mostra(""); return; }
+    note("Google Drive collegato: d'ora in poi le timbrature si sincronizzano da sole quando l'app è aperta.");
+  }
+  function scollega() {
+    if (token && pronto()) try { google.accounts.oauth2.revoke(token, () => {}); } catch (e) {}
+    cfg = { clientId: cfg.clientId }; token = null; salvaCfg(); mostra(""); note("Google Drive scollegato. La copia resta sul tuo Drive finché non scolleghi l'app anche dalle impostazioni dell'account Google.");
+  }
+  function avvio() {
+    if (!cfg.attivo) return;
+    mostra(token ? "☁ Drive" : "☁ Drive: tocca per sincronizzare");
+    const vai = () => sincronizza("muto");
+    if (pronto()) vai(); else { let k = 0; const t = setInterval(() => { if (pronto() || ++k > 20) { clearInterval(t); vai(); } }, 500); }
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") sincronizza("muto"); });
+    addEventListener("online", () => sincronizza("muto"));
+    setInterval(() => { if (document.visibilityState === "visible" && token) sincronizza("muto"); }, 120000);
+  }
+  /* l'accesso Google dura circa un'ora: al primo tocco successivo nell'app lo si rinnova (serve un gesto dell'utente) */
+  let ultimoTentativo = 0;
+  document.addEventListener("click", (ev) => {
+    if (!cfg.attivo || token || inCorso || Date.now() - ultimoTentativo < 60000 || ev.target.id === "drive" || ev.target.closest("#dlg")) return;
+    ultimoTentativo = Date.now(); sincronizza("gesto");
+  }, true);
+  return { sincronizza, modificato, collega, scollega, avvio, attivo: () => !!cfg.attivo, clientId, setClientId: (v) => { cfg.clientId = v.trim(); cfg.fileId = null; salvaCfg(); }, stato: () => stato, ultima: () => cfg.ultima };
+})();
+document.addEventListener("click", (ev) => { if (ev.target.id === "drive" && window.Drive) Drive.sincronizza(true); });
+
 load();
+if (window.Drive) Drive.avvio();
+/* se l'app resta aperta a cavallo della mezzanotte, il riquadro "Oggi" passa al nuovo giorno */
+let giornoVisto = new Date().toDateString();
+setInterval(() => {
+  const g = new Date().toDateString();
+  if (g === giornoVisto) return;
+  giornoVisto = g;
+  if (document.activeElement && document.activeElement.matches("input, select")) return;
+  if (!pannello) route();
+}, 60000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && new Date().toDateString() !== giornoVisto) { giornoVisto = new Date().toDateString(); if (!pannello) route(); } });
 }
