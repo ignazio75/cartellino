@@ -783,6 +783,7 @@ async function act(v) {
   else if (v === "drive") { if (!window.Drive) note("La sincronizzazione con Google Drive è disponibile nella versione installabile (PWA).", true); else if (Drive.attivo()) Drive.sincronizza(true); else Drive.collega(); }
   else if (v === "backup") save(`Cartellino presenze backup ${new Date().toLocaleDateString("it-IT").replace(/\//g, "-")}.json`, JSON.stringify(store, null, 1));
   else if (v === "export") exportMonth();
+  else if (v === "print") stampaMese();
   else if (v === "newyear") creaAnno(Math.max(...Object.keys(store.years).map(Number)) + 1);
 }
 async function creaAnno(a) {
@@ -897,6 +898,45 @@ $("#xlsxIn").addEventListener("change", async (ev) => {
   } catch (e) { note("Non riesco a leggere il file Excel: " + e.message, true); }
 });
 
+/* stampa / PDF del mese su A4, con il confronto con il saldo SAP */
+function stampaMese() {
+  const st = cur(), Y = E.calcYear(st), m = VIEW.v === "mese" ? VIEW.m : Y.meseRif, mr = Y.months[m - 1], s = mr.sum;
+  const ext = mr.days.some((r) => r.inp && ["L", "M", "N", "O"].some((f) => r.inp[f] !== undefined));
+  const camp = ext ? CAMPI : CAMPI.slice(0, 4);
+  const v = (x) => (x ? hm(x) : ""), sv = (x) => (x ? sgn(x) : "");
+  let nSap = 0, nDiff = 0;
+  const righe = mr.days.map((r) => {
+    const x = stato(st, m, r), i = r.inp || {}, sap0 = sapDi(st, m, r.d), sap = sap0 && (r.dov || sap0[0] || sap0[1] || r.sg) ? sap0 : null;
+    const sapTot = sap ? sap[0] + sap[1] : null, diff = sap ? r.sg - sapTot : 0;
+    if (sap) { nSap++; if (diff) nDiff++; }
+    const cod = r.D ? esc(r.D) + (i.F !== undefined ? ` ${hhmm(i.F)}–${hhmm(i.G)}` : "") : "";
+    const corta = (a) => { a = a.replace(/^⚠\s*/, "! ").replace(/ – timbrare .*$/, "").replace(/ entro il mese successivo$/, ""); return a.length > 70 ? a.slice(0, 68) + "…" : a; };
+    const note = x.note.filter((a) => !a.startsWith("⚠ Diverso da SAP")).map((a) => esc(corta(a))).join("; ");
+    return `<tr class="${r.dov === 0 ? "off" : ""}${diff ? " diff" : ""}${x.attn && !diff ? " attn" : ""}">
+      <td class="l"><b>${r.d}</b> ${r.ggNome}${r.rie && r.dov ? " R" : ""}</td><td class="l">${cod}</td>
+      ${camp.map(([f]) => `<td>${hhmm(i[f])}</td>`).join("")}
+      <td>${v(r.dov)}</td><td>${v(r.prest)}</td><td>${sv(r.sm)}</td><td>${sv(r.sp)}</td><td><b>${sv(r.sg)}</b></td>
+      <td>${sap ? sgn(sapTot) : ""}</td><td>${sap && diff ? sgn(diff) : sap ? "=" : ""}</td><td>${r.buono ? "✔" : ""}</td><td class="l n">${note}</td></tr>`;
+  }).join("");
+  const MO = E.calcMonte(st, Y, m);
+  const monte = ["FAP", "FER", "FEO", "FSO", "GRA", "PEP", "ASS", "HGG", "ORS", "BOR", "PNR"].filter((c) => MO[c]).map((c) => { const r = MO[c]; const br = (st.codes.find((k) => k.cod === c) || {}).breve || r.des; return `<tr><td class="l">${c} – ${esc(br)}</td><td>${dec(r.H)}</td><td>${dec(r.J)}</td><td>${dec(r.K)}</td><td><b>${dec(r.L)}</b></td><td class="l">${esc(r.uni)}</td></tr>`; }).join("");
+  const ora = new Date().toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" });
+  let el = $("#stampa"); if (!el) { el = document.createElement("div"); el.id = "stampa"; document.body.append(el); }
+  el.innerHTML = `<header><h1>Cartellino presenze – ${MESI[m - 1]} ${st.anno}</h1><p>Rientri: ${esc(st.mesi[m].rientri)} · dovuto ${E.tm(st.params.DovutoMe)} nei giorni di rientro, ${E.tm(s.dovNR)} negli altri${nSap ? ` · confronto con SAP su ${nSap} giorni: ${nDiff ? `<b>${nDiff} ${nDiff === 1 ? "differenza" : "differenze"}</b>` : "nessuna differenza"}` : " · saldi SAP non presenti (importa il PDF SAP del mese per il confronto)"}</p></header>
+  <table class="g"><thead><tr><th class="l">Giorno</th><th class="l">Giustificativo</th>${camp.map(([, l]) => `<th>${l}</th>`).join("")}<th>Dovuto</th><th>Timbr.</th><th>Saldo matt.</th><th>Saldo pom.</th><th>Saldo giorno</th><th>SAP</th><th>Diff.</th><th>Buono</th><th class="l">Note</th></tr></thead><tbody>${righe}</tbody></table>
+  <div class="due"><table class="r"><tbody>
+    <tr><td class="l">Ore dovute</td><td>${hm(s.dov)}</td></tr><tr><td class="l">Ore timbrate</td><td>${hm(s.prest)}</td></tr>
+    <tr><td class="l">Ore in eccesso / in meno</td><td>${hm(s.ecc)} / ${hm(s.deb)}</td></tr><tr><td class="l">Saldo negativo riportato</td><td>${hm(s.prev)}</td></tr>
+    <tr class="t"><td class="l">SALDO DEL MESE</td><td>${sgn(s.sal)}</td></tr><tr><td class="l">Banca ore / straordinario</td><td>${hm(s.banca)} / ${hm(s.str)}</td></tr>
+    <tr><td class="l">ADG · PNR · PNR da recuperare</td><td>${hm(s.adg)} · ${hm(s.pnr)} · ${hm(s.prr)}</td></tr><tr><td class="l">Buoni pasto</td><td>${s.buoni}</td></tr></tbody></table>
+    <table class="r"><thead><tr><th class="l">Monte ore a fine mese</th><th>Maturati</th><th>Nel mese</th><th>Da gennaio</th><th>Residui</th><th class="l"></th></tr></thead><tbody>${monte}</tbody></table></div>
+  <footer>Righe evidenziate: saldo diverso da SAP (grigio scuro) o giorno da controllare (grigio chiaro). Generato il ${ora} con l'app Cartellino presenze.</footer>`;
+  document.body.classList.add("printing");
+  const fine = () => { document.body.classList.remove("printing"); removeEventListener("afterprint", fine); };
+  addEventListener("afterprint", fine);
+  setTimeout(() => { try { window.print(); } catch (e) { fine(); note("La stampa non è disponibile qui: apri l'app dal suo link per stampare o salvare in PDF.", true); } }, 50);
+}
+
 /* esportazione del mese in Excel (solo valori) */
 function exportMonth() {
   if (!window.XLSX) { note("Il modulo Excel non si è caricato: ricarica la pagina.", true); return; }
@@ -932,6 +972,11 @@ window.Drive = (() => {
   function mostra(s, err) {
     stato = s; const b = $("#drive"); if (!b) return;
     b.hidden = !cfg.attivo; b.textContent = s; b.classList.toggle("err", !!err);
+    let bar = $("#driveBar");
+    const serveTocco = cfg.attivo && /tocca per sincronizzare/.test(s);
+    if (serveTocco && !bar) { bar = document.createElement("button"); bar.id = "driveBar"; bar.className = "drivebar"; bar.type = "button"; bar.textContent = "☁ Tocca qui per aggiornare da Google Drive (timbrature dall'altro dispositivo)"; $("#msg").before(bar); }
+    if (bar) bar.hidden = !serveTocco;
+    const w = $("#who"); if (w) w.textContent = cfg.attivo ? "· sincronizzato con Google Drive" : "· dati solo su questo dispositivo";
     const p = $("#driveStato"); if (p) p.textContent = s;
   }
   function chiediToken(interattivo) {
@@ -1029,12 +1074,12 @@ window.Drive = (() => {
   /* l'accesso Google dura circa un'ora: al primo tocco successivo nell'app lo si rinnova (serve un gesto dell'utente) */
   let ultimoTentativo = 0;
   document.addEventListener("click", (ev) => {
-    if (!cfg.attivo || token || inCorso || Date.now() - ultimoTentativo < 60000 || ev.target.id === "drive" || ev.target.closest("#dlg")) return;
+    if (!cfg.attivo || token || inCorso || Date.now() - ultimoTentativo < 60000 || ev.target.id === "drive" || ev.target.id === "driveBar" || ev.target.closest("#dlg")) return;
     ultimoTentativo = Date.now(); sincronizza("gesto");
   }, true);
   return { sincronizza, modificato, collega, scollega, avvio, attivo: () => !!cfg.attivo, clientId, setClientId: (v) => { cfg.clientId = v.trim(); cfg.fileId = null; salvaCfg(); }, stato: () => stato, ultima: () => cfg.ultima };
 })();
-document.addEventListener("click", (ev) => { if (ev.target.id === "drive" && window.Drive) Drive.sincronizza(true); });
+document.addEventListener("click", (ev) => { if ((ev.target.id === "drive" || ev.target.id === "driveBar") && window.Drive) Drive.sincronizza(true); });
 
 load();
 if (window.Drive) Drive.avvio();
