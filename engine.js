@@ -45,7 +45,13 @@
     const pairs = [[H, I], [J, K], [L, M], [Nn, O]];
     const blk = pairs.map(([e, u]) => (has(e) && has(u) ? max(0, min(u, P.UscitaMax) - e) : 0));
     const bt = blk[0] + blk[1] + blk[2] + blk[3];
-    const ritin = dov === 0 || !has(H) ? 0 : max(0, H - max(P.IngressoMax, has(F) && has(G) && F <= P.IngressoMax ? G : P.IngressoMax));
+    /* giustificativi aggiuntivi a ore (es. PNR per il ritardo + SER nel pomeriggio): [{D, F, G}] */
+    const X = (inp.X || []).filter((x) => x && x.D && has(x.F) && has(x.G) && x.G > x.F)
+      .map((x) => { const t = (codeInfo(st, x.D) || {}).tipo || "?"; return { D: x.D, F: x.F, G: x.G, tipo: t, OG: t === "O" || t === "GO" }; })
+      .filter((x) => ["O", "GO", "P", "A", "?"].includes(x.tipo));
+    let copriIngresso = has(F) && has(G) && F <= P.IngressoMax ? G : P.IngressoMax;
+    for (const x of X) if (x.F <= P.IngressoMax && x.G > copriIngresso) copriIngresso = x.G;
+    const ritin = dov === 0 || !has(H) ? 0 : max(0, H - max(P.IngressoMax, copriIngresso));
     const nGaps = (has(I) && has(J) ? 1 : 0) + (has(K) && has(L) ? 1 : 0) + (has(M) && has(Nn) ? 1 : 0);
     const rit = dov === 0 ? 0 : ritin + (nGaps >= 2 ? 1 : 0);
     const auto = !has(inp.D);
@@ -57,6 +63,7 @@
     const gap = (u, e) => {
       if (!(has(u) && has(e))) return null;
       if (OG && FG && F <= u + 1 && G >= e - 1 && (u < P.PausaDa || D === "MIS")) return null;
+      for (const x of X) if (x.OG && x.F <= u + 1 && x.G >= e - 1 && (u < P.PausaDa || x.D === "MIS")) return null;
       return e - u;
     };
     const g1 = gap(I, J), g2 = gap(K, L), g3 = gap(M, Nn);
@@ -73,7 +80,20 @@
     const pnrman = D === "PNR" && FG ? G - F : 0;
     const ovl = FG ? pairs.reduce((s, [e, u]) => s + (has(e) && has(u) ? max(0, min(G, u) - max(F, e)) : 0), 0) : 0;
     const extra = N(g1) + N(g2) + N(g3) - N(pausa);
-    const ritt = ritin + (dov === 0 ? 0 : extra);
+    /* parte delle uscite extra coperta dai giustificativi aggiuntivi */
+    const sovr = (a, b, c, d2) => max(0, min(b, d2) - max(a, c));
+    let cov = 0;
+    if (X.length) [[I, J, g1, 1], [K, L, g2, 2], [M, Nn, g3, 3]].forEach(([u, e, gv, k]) => { if (gv !== null && k !== p) cov += min(gv, X.reduce((s2, x) => s2 + sovr(x.F, x.G, u, e), 0)); });
+    const ritt = ritin + (dov === 0 ? 0 : extra - cov);
+    const ovlDi = (a, b) => pairs.reduce((s2, [e, u]) => s2 + (has(e) && has(u) ? sovr(a, b, e, u) : 0), 0);
+    let permX = 0, pnrX = 0, adgX = 0, ovlPX = 0, servX = 0;
+    const xu = X.map((x) => {
+      const len = x.G - x.F, o = ovlDi(x.F, x.G);
+      if (x.OG) { const v = max(0, len - o); permX += v; if (x.D === "SER" || x.D === "MIS") servX += v; return { D: x.D, min: v, tipo: x.tipo }; }
+      if (x.tipo === "P") { pnrX += len; ovlPX += o; return { D: x.D, min: len, tipo: x.tipo }; }
+      if (x.tipo === "A") { adgX += len; return { D: x.D, min: len, tipo: x.tipo }; }
+      return { D: x.D, min: 0, tipo: x.tipo };
+    });
     let perm = 0;
     if (OG) {
       if (FG) {
@@ -82,8 +102,8 @@
         perm = max(0, len - ovl - misPausa);
       } else perm = ritt;
     }
-    const adgt = tipo === "P" || (OG && !has(F) && !has(G)) ? 0 : adgman > 0 ? adgman : max(0, ritt - perm - (D === "BRK" && FG ? G - F : 0));
-    const pnr = tipo === "P" ? (pnrman > 0 ? pnrman : ritt) : 0;
+    const adgt = (tipo === "P" || (OG && !has(F) && !has(G)) ? 0 : adgman > 0 ? adgman : max(0, ritt - perm - (D === "BRK" && FG ? G - F : 0))) + adgX;
+    const pnr = (tipo === "P" ? (pnrman > 0 ? pnrman : ritt) : 0) + pnrX;
     const giust = tipo === "G" || (OG && perm === 0 && !has(H)) ? 1 : 0;
     const usog = dov === 0 ? 0 : giust ? 1 : tipo === "GO" && perm > 0 ? perm / dov : 0;
     const usom = dov === 0 ? 0 : tipo === "O" ? (perm > 0 ? perm : giust ? dov : 0) : tipo === "GO" ? perm : tipo === "P" ? pnr : 0;
@@ -108,7 +128,7 @@
       else if (!rie && N(pausa) >= P.PausaValida && N(up) <= P.PausaArrotonda) defp = min(pom, max(0, P.PausaMin - pausav));
     }
     const attivo = dov > 0 && (has(H) || D) ? 1 : 0;
-    const macc = giust ? mdov : matt + adgt + perm - (tipo === "P" ? ovl : 0);
+    const macc = giust ? mdov : matt + adgt + perm + permX - (tipo === "P" ? ovl : 0) - ovlPX;
     const sm = attivo ? macc - mdov : 0;
     const sp = !attivo || giust ? 0 : pom - defp - pdov;
     const sg = sm + sp;
@@ -121,7 +141,7 @@
     else if ((D === "AGL" || D === "SER" || (giust === 0 && prest > 0 && pom + ppom > 0)) && rie) buono = 1;
     else if ((D === "AGL" || giust === 0) && pom > 0 && up !== null) {
       const upEff = OG && FG ? (F <= up && G > up ? G : up) : D === "BRK" ? P.PausaDa : up;
-      const tot = matt + pom - defp + (D === "SER" || D === "MIS" ? perm : 0);
+      const tot = matt + pom - defp + (D === "SER" || D === "MIS" ? perm : 0) + servX;
       const rientroTardi = N(P.RientroBuono) > 0 && rp !== null && rp >= P.RientroBuono && pom >= 60;
       buono = upEff >= P.PausaDa && (tot >= soglia || rientroTardi) ? 1 : 0;
     }
@@ -135,7 +155,7 @@
     }
     const sett = Math.floor((d + weekday(y, m, 1) - 2) / 7) + 1;
     const res = { d, gg, ggNome: GG[gg - 1], fest, rie, dov, D, Dauto: auto && D !== "", tipo, b: blk, bt, g: [g1, g2, g3], p, pausa, up, rp, pausav, ritin, rit, giust, mdov, pdov,
-      ba, adgman, pnrman, ovl, perm, adgt, pnr, usog, usom, wnp, npm, npsap, t15, tagl, matt, pom, defp, extra, attivo, macc, sm, sp, sg,
+      ba, adgman, pnrman, ovl, perm, adgt, pnr, usog, usom, X, xu, cov, permX, pnrX, adgX, wnp, npm, npsap, t15, tagl, matt, pom, defp, extra, attivo, macc, sm, sp, sg,
       ecc: max(0, sg), deb: max(0, -sg), prest, sett, buono, ue, s15, ritt, oltre, ppom, uscitaPrevista, inp };
     res.anomalie = anomalie(st, res);
     res.pausaShow = pausa === null ? null : pausa + defp;
@@ -159,13 +179,14 @@
     if (r.pnr > 180) a.push("PNR oltre 3 ore giornaliere");
     if (r.tipo === "GO" && r.perm % 60 > 0) a.push("GRA a ore: solo ore intere");
     if (r.perm > 0) a.push(`${r.D} ${hm(r.perm)}`);
+    (r.X || []).forEach((x, k) => { if (x.tipo === "?") a.push(`Codice ${x.D} non in tabella`); else if (x.OG) a.push(`${x.D} ${hm(r.xu[k].min)}`); });
     if (r.tipo === "?") a.push("Codice non in tabella");
     if (r.npsap > 0) a.push(`⚠ DIFFERENZA SAP: ${hm(r.npsap)} lavorate dopo le 15:00 senza pausa, contate dal file ma non da SAP – segnalare all'ufficio personale`);
     if (r.tagl > 0) a.push(r.t15 > 0 ? `⚠ LAVORO SENZA PAUSA: orario tagliato alle ${tm(P.LimiteNoPausa)}, non accreditate ${hm(r.t15)} – timbrare la pausa pranzo per non perderle` : `Oltre ${tm(P.MaxBlocco)} senza pausa: tagliate ${hm(r.tagl)}`);
     if (r.oltre > 0) a.push(`Uscita oltre le ${tm(P.UscitaMax)}: non accreditate ${hm(r.oltre)}`);
     if (r.p > 0 && r.up < P.PausaDa && r.D !== "BRK") a.push(`Uscita per pausa prima delle ${tm(P.PausaDa)}`);
     if (r.defp > 0) a.push(r.pausav === null ? `Rientro senza pausa pranzo: detratti ${tm(P.PausaMin)}` : `Pausa ${hm(r.pausav)} arrotondata a ${tm(P.PausaMin)}`);
-    if (r.extra - r.perm > 0) a.push(`Uscite extra (non lavorato ${hm(r.extra - r.perm)})`);
+    if (r.extra - N(r.cov) - r.perm > 0) a.push(`Uscite extra (non lavorato ${hm(r.extra - N(r.cov) - r.perm)})`);
     if (r.dov > 0 && !has(i.H) && !has(i.D)) a.push("Nessuna timbratura/giustificativo");
     if (r.dov === 0 && r.prest > 0) a.push("Timbratura in giorno non lavorativo");
     if (i.P && r.D !== "MIS") a.push("Rimborso pasto spuntato senza codice MIS");
@@ -224,7 +245,8 @@
       if (["ADG", "AGL", "SER", "MIS", "BRK", "PTC"].includes(c.cod)) continue;
       use[c.cod] = year.months.map((mr) => {
         const rows = mr.days.filter((r) => r.D === c.cod);
-        return c.uni === "ore" ? r2(rows.reduce((s, r) => s + r.usom, 0) / 60) : r2(rows.reduce((s, r) => s + r.usog, 0));
+        const xm = mr.days.reduce((s, r) => s + (r.xu || []).filter((u) => u.D === c.cod).reduce((s2, u) => s2 + (c.uni === "ore" ? u.min : r.dov ? u.min / r.dov : 0), 0), 0);
+        return c.uni === "ore" ? r2((rows.reduce((s, r) => s + r.usom, 0) + xm) / 60) : r2(rows.reduce((s, r) => s + r.usog, 0) + xm);
       });
     }
     const sumTo = (arr, k) => arr.slice(0, max(1, k)).reduce((s, x) => s + x, 0);

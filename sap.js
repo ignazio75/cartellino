@@ -37,7 +37,7 @@
     for (let i = 0; i < nTok; i++) if (tk[i].toLowerCase() === "dal") { const p = tk[i + 1].replace(/[\/-]/g, ".").split("."); if (p.length === 3) { mese = +p[1]; anno = +p[2]; break; } }
     const days = {}; const ignoti = new Set();
     let g = 0, residuo = false, colonne = false;
-    const day = (n) => (days[n] = days[n] || { pairs: [], cod: "", F: "", G: "", nCod: 0 });
+    const day = (n) => (days[n] = days[n] || { pairs: [], cod: "", F: "", G: "", nCod: 0, tutti: [] });
     const codiceSap = (t) => {
       if (MAPPA[t]) return MAPPA[t];
       if (t.length < 2 || t.length > 4 || !/^[A-Z]+$/.test(t)) return null;
@@ -57,6 +57,7 @@
       else if (g > 0 && (cc = codiceSap(t))) {
         const dd = day(g); dd.nCod++;
         const a = tk[i + 1], b = tk[i + 2], hasT = isOra(a) && isOra(b);
+        if (hasT && !dd.tutti.some((x) => x.cod === cc && x.F === a && x.G === b)) dd.tutti.push({ cod: cc, F: a, G: b });
         if (dd.nCod === 1) { dd.cod = cc; if (hasT) { dd.F = a; dd.G = b; } }
         else if (cc === dd.cod) { if (durata(a, b) > durata(dd.F, dd.G)) { dd.F = a; dd.G = b; } }
         else if ((cc === "SER" || cc === "MIS") && (dd.cod === "PNR" || dd.cod === "ADG" || ((dd.cod === "SER" || dd.cod === "MIS") && durata(a, b) > durata(dd.F, dd.G)))) {
@@ -73,6 +74,15 @@
           else if (pr.length < 8) pr.push(["", ora]); else colonne = true;
         }
       }
+    }
+    /* più giustificativi a ore nello stesso giorno: il principale è il PNR/ADG del ritardo (se c'è), gli altri diventano aggiuntivi */
+    for (const dd of Object.values(days)) {
+      const diversi = dd.tutti.filter((x, k, arr) => arr.findIndex((y) => y.cod === x.cod && y.F === x.F && y.G === x.G) === k);
+      if (diversi.length < 2) { dd.altri = []; continue; }
+      const rit = diversi.find((x) => x.cod === "PNR" || x.cod === "ADG");
+      const princ = rit || diversi.find((x) => x.cod === dd.cod && x.F === dd.F && x.G === dd.G) || diversi[0];
+      dd.cod = princ.cod; dd.F = princ.F; dd.G = princ.G;
+      dd.altri = diversi.filter((x) => x !== princ).slice(0, 2);
     }
     return { mese, anno, days, ignoti: [...ignoti], residuo, colonne };
   }

@@ -309,7 +309,7 @@ function dayRow(st, r, x, ex, uso) {
   const t = (f) => `<input class="tm${i[f] !== undefined ? " v" : ""}" inputmode="numeric" maxlength="5" placeholder="--:--" data-d="${r.d}" data-f="${f}" value="${hhmm(i[f])}" aria-label="${f} giorno ${r.d}">`;
   const nasc = ex.length === 4 && ["L", "M", "N", "O"].some((f) => i[f] !== undefined);
   return `<tr id="r${r.d}" class="${rowClass(r, x)}"><td class="g"><b>${r.d}</b> ${r.ggNome}${r.rie && r.dov ? '<em title="giorno di rientro">R</em>' : ""}${nasc ? '<em class="x" title="ci sono entrate/uscite 3 e 4 nascoste">+E3</em>' : ""}${r.fest ? `<i>${esc(r.fest)}</i>` : ""}</td>
-  <td><select data-d="${r.d}" data-f="D" aria-label="Codice giorno ${r.d}">${codiceOpzioni(st, i.D, r.Dauto ? "auto" : "—", uso)}</select><div class="auto" id="a${r.d}">${r.Dauto ? "ADG" : ""}</div></td>
+  <td><select data-d="${r.d}" data-f="D" aria-label="Codice giorno ${r.d}">${codiceOpzioni(st, i.D, r.Dauto ? "auto" : "—", uso)}</select><div class="auto" id="a${r.d}">${r.Dauto ? "ADG" : ""}</div>${(i.X || []).length ? `<div class="xb" title="${esc(i.X.map((x) => `${x.D || "?"} ${hhmm(x.F)}–${hhmm(x.G)}`).join(", "))}">+${esc(i.X.map((x) => x.D || "?").join(" +"))}</div>` : ""}</td>
   <td>${t("F")}</td><td>${t("G")}</td>
   ${ex.map(([f], k) => `<td${k === 0 ? ' class="grp"' : ""}>${t(f)}</td>`).join("")}
   ${calcCells(r, x)}
@@ -361,6 +361,19 @@ document.addEventListener("change", (ev) => {
     const st = cur(), mm = st.mesi[VIEW.m], d = +t.dataset.d, f = t.dataset.f;
     const g = (mm.giorni[d] = mm.giorni[d] || {}); tocca(mm, d);
     if (f === "D") { if (t.value) g.D = t.value; else delete g.D; }
+    else if (/^R\d+-\d+$/.test(f)) {
+      const [a, b] = f.slice(1).split("-").map(Number);
+      if (!assegnaGiust(g, a, b, t.value)) { t.value = ""; note("Al massimo 3 giustificativi per giorno: togline uno in «Giornata intera o altro orario».", true); return; }
+      if (!Object.keys(g).length) delete mm.giorni[d];
+      markMonth(VIEW.m); store.nuovo = false; refreshMonth(); disegnaPannello(true); return;
+    }
+    else if (/^X\d[DFG]$/.test(f)) {
+      const k = +f[1], c = f[2]; g.X = g.X || []; g.X[k] = g.X[k] || {};
+      if (c === "D") { if (t.value) g.X[k].D = t.value; else delete g.X[k].D; }
+      else { const v = toMin(t.value); if (Number.isNaN(v)) { t.value = hhmm(g.X[k][c]); note(`Orario non valido nel giorno ${d}: scrivi ad esempio 15:00 oppure 1500.`, true); return; } if (v === null) delete g.X[k][c]; else g.X[k][c] = v; t.value = hhmm(v); }
+      g.X = g.X.filter((x) => x && Object.keys(x).length); if (!g.X.length) delete g.X;
+      delete pannelloX[d];
+    }
     else if (f === "P") { if (t.checked) g.P = true; else delete g.P; }
     else {
       const v = toMin(t.value);
@@ -477,7 +490,7 @@ function cardsHtml(st, mr, m, st8) {
   return mr.days.map((r, k) => {
     const x = st8[k], i = r.inp || {};
     const coppie = [["H", "I"], ["J", "K"], ["L", "M"], ["N", "O"]].filter(([a, b]) => i[a] !== undefined || i[b] !== undefined).map(([a, b]) => `${hhmm(i[a]) || "--:--"}–${hhmm(i[b]) || "--:--"}`);
-    const cod = r.D ? `<span class="kc">${esc(r.D)}${i.F !== undefined ? ` ${hhmm(i.F)}–${hhmm(i.G)}` : ""}</span>` : "";
+    const cod = (r.D ? `<span class="kc">${esc(r.D)}${i.F !== undefined ? ` ${hhmm(i.F)}–${hhmm(i.G)}` : ""}</span>` : "") + (i.X || []).map((x) => ` <span class="kc">${esc(x.D || "?")} ${hhmm(x.F)}–${hhmm(x.G)}</span>`).join("");
     const sap = sapDi(st, m, r.d), sapd = sapDiverso(st, m, r);
     if (r.dov === 0 && !coppie.length && !r.D) return `<button class="kd off${x.today ? " tod" : ""}" data-giorno="${r.d}" id="k${r.d}"><span class="kh"><b>${r.d}</b> ${r.ggNome}${r.fest ? ` · ${esc(r.fest)}` : ""}</span></button>`;
     return `<button class="kd ${rowClass(r, x)}" data-giorno="${r.d}" id="k${r.d}">
@@ -489,6 +502,63 @@ function cardsHtml(st, mr, m, st8) {
 
 /* ---------- pannello del giorno ---------- */
 let pannello = 0;
+const pannelloX = {};
+let ultimoXdel = 0;
+document.addEventListener("click", (ev) => { const b = ev.target.closest('[data-act="xdel"]'); if (b) ultimoXdel = +b.dataset.k || 0; }, true);
+/* ---------- giustificativi proposti dalle timbrature ----------
+   Per ogni ingresso in ritardo e ogni uscita/rientro durante l'orario il pannello mostra gli orari
+   e un menu per scegliere il giustificativo: la scelta scrive il codice principale o un aggiuntivo. */
+function intervalliTimbrature(st, r) {
+  const i = r.inp || {}, P = st.params, out = [];
+  if (r.dov === 0) return out;
+  if (i.H !== undefined && i.H > P.IngressoMax) out.push({ a: P.IngressoMax, b: i.H, tipo: "rit", label: `Ingresso alle ${hhmm(i.H)}` });
+  [["I", "J"], ["K", "L"], ["M", "N"]].forEach(([u, e]) => {
+    if (i[u] === undefined || i[e] === undefined || i[e] <= i[u]) return;
+    const pausa = r.up === i[u] && r.rp === i[e];
+    out.push({ a: i[u], b: i[e], tipo: pausa ? "pausa" : "usc", label: pausa ? "Pausa pranzo" : `Uscita e rientro` });
+  });
+  return out;
+}
+const copre = (j, a, b) => j && j.D && j.F !== undefined && j.G !== undefined && j.F <= a + 1 && j.G >= b - 1 && j.G - j.F <= b - a + 120;
+function giustDi(i, a, b) { if (copre({ D: i.D, F: i.F, G: i.G }, a, b)) return i.D; const x = (i.X || []).find((x) => copre(x, a, b)); return x ? x.D : ""; }
+function manualeAperto(st, r) {
+  const i = r.inp || {}, iv = intervalliTimbrature(st, r);
+  const libero = (j) => j.D && !iv.some((v) => copre(j, v.a, v.b));
+  return !iv.length || (i.D && (i.F === undefined || libero({ D: i.D, F: i.F, G: i.G }))) || (i.X || []).some(libero) || !!pannelloX[r.d];
+}
+function giustAuto(st, r) {
+  const iv = intervalliTimbrature(st, r), i = r.inp || {};
+  if (!iv.length) return `<p class="muted gnone">${r.dov ? "Nessuna uscita durante l'orario da giustificare." : "Giornata non lavorativa."}</p>`;
+  const ore = st.codes.filter((c) => ["O", "GO", "P", "A"].includes(c.tipo)).sort((a, b) => a.cod.localeCompare(b.cod));
+  return iv.map((v) => {
+    const sel = giustDi(i, v.a, v.b);
+    const vuoto = v.tipo === "pausa" ? "Pausa pranzo (nessun codice)" : v.tipo === "rit" ? "— da giustificare —" : "— nessuno —";
+    const opz = `<option value="">${vuoto}</option>` + ore.map((c) => `<option value="${esc(c.cod)}"${c.cod === sel ? " selected" : ""}>${esc(c.cod)} – ${esc(c.des)}</option>`).join("");
+    return `<div class="ga${v.tipo === "pausa" ? " p" : ""}"><span class="gt"><b>${hhmm(v.a)}–${hhmm(v.b)}</b><small>${esc(v.label)} · ${hm(v.b - v.a)}</small></span>
+      <select data-d="${r.d}" data-f="R${v.a}-${v.b}" aria-label="Giustificativo ${hhmm(v.a)}–${hhmm(v.b)}">${opz}</select></div>`;
+  }).join("");
+}
+function assegnaGiust(g, a, b, cod) {
+  if (copre({ D: g.D, F: g.F, G: g.G }, a, b)) { delete g.D; delete g.F; delete g.G; }
+  if (g.X) { g.X = g.X.filter((x) => !copre(x, a, b)); if (!g.X.length) delete g.X; }
+  if (!cod) return true;
+  if (!g.D) { g.D = cod; g.F = a; g.G = b; return true; }
+  if ((g.X || []).length >= 2) return false;
+  (g.X = g.X || []).push({ D: cod, F: a, G: b });
+  /* il PNR/ADG del ritardo va come principale, come in SAP */
+  if ((cod === "PNR" || cod === "ADG") && a <= cur().params.IngressoMax && g.D !== "PNR" && g.D !== "ADG" && g.F !== undefined) {
+    const k = g.X.length - 1, vecchio = { D: g.D, F: g.F, G: g.G }; g.D = cod; g.F = a; g.G = b; g.X[k] = vecchio;
+  }
+  return true;
+}
+/* riga di un giustificativo aggiuntivo (a ore): codice + dalle/alle + rimuovi */
+function giustX(st, d, k, x) {
+  const ore = st.codes.filter((c) => ["O", "GO", "P", "A"].includes(c.tipo));
+  const opz = `<option value="">scegli…</option>` + ore.map((c) => `<option value="${esc(c.cod)}"${x.D === c.cod ? " selected" : ""}>${esc(c.cod)} – ${esc(c.des)}</option>`).join("");
+  const tt = (c, l) => `<label class="pf"><span>${l}</span><input class="tm${x[c] !== undefined ? " v" : ""}" inputmode="numeric" maxlength="5" placeholder="--:--" data-d="${d}" data-f="X${k}${c}" value="${hhmm(x[c])}" aria-label="${l} giustificativo ${k + 2} giorno ${d}"></label>`;
+  return `<div class="gx"><label class="pf w"><span>Giustificativo ${k + 2}</span><select data-d="${d}" data-f="X${k}D" aria-label="Codice giustificativo ${k + 2} giorno ${d}">${opz}</select></label>
+    <div class="pts">${tt("F", "Dalle")}${tt("G", "Alle")}</div><button class="lnk del" data-act="xdel" data-k="${k}" aria-label="Rimuovi giustificativo ${k + 2}">Rimuovi</button></div>`;
+}
 function apriGiorno(d) {
   pannello = d;
   const dl = $("#dlg"); dl.classList.add("giorno");
@@ -508,8 +578,13 @@ function disegnaPannello(tutto) {
       <p class="muted">${r.dov ? `Dovuto ${hm(r.dov)}${r.rie ? " · giorno di rientro" : ""}` : "Giornata non lavorativa"}${r.fest ? ` · ${esc(r.fest)}` : ""}</p>
       ${x.today && r.dov && !r.giust ? timbraBtn(i) : ""}
       <div class="pgrid2"><div class="pblock"><h3>Timbrature</h3><div class="pts">${t("H", "Entrata 1")}${t("I", "Uscita 1")}${t("J", "Entrata 2")}${t("K", "Uscita 2")}${t("L", "Entrata 3")}${t("M", "Uscita 3")}${t("N", "Entrata 4")}${t("O", "Uscita 4")}</div></div>
-      <div class="pblock"><h3>Giustificativo</h3><label class="pf w"><span>Codice</span><select data-d="${d}" data-f="D" aria-label="Codice giorno ${d}">${codiceOpzioni(st, i.D, r.Dauto ? "nessuno (ADG automatico)" : "nessuno")}</select></label>
+      <div class="pblock"><h3>Giustificativi</h3>
+      <div id="gauto">${giustAuto(st, r)}</div>
+      <details class="gman"${manualeAperto(st, r) ? " open" : ""}><summary>Giornata intera o altro orario</summary>
+      <label class="pf w"><span>Codice principale</span><select data-d="${d}" data-f="D" aria-label="Codice giorno ${d}">${codiceOpzioni(st, i.D, r.Dauto ? "nessuno (ADG automatico)" : "nessuno")}</select></label>
       <div class="pts">${t("F", "Dalle")}${t("G", "Alle")}</div>
+      ${(() => { const righe = (i.X || []).concat(pannelloX[d] && (i.X || []).length < 2 ? [{}] : []); return righe.map((x, k) => giustX(st, d, k, x)).join("") + (righe.length < 2 ? `<button class="lnk" data-act="xadd">+ Aggiungi giustificativo</button>` : ""); })()}
+      </details>
       <label class="chk"><input type="checkbox" data-d="${d}" data-f="P"${i.P ? " checked" : ""}> Pasto rimborsato (trasferta)</label></div></div>
       <div id="pnRes"></div>`;
     $("#dlgFoot").innerHTML = `<button class="btn pri" data-act="gchiudi">Fatto</button>`;
@@ -522,6 +597,7 @@ function disegnaPannello(tutto) {
     spieg.push(riga(r.rie ? `Dovuto: mattina ${hm(r.mdov)} + pomeriggio ${hm(r.pdov)}` : "Dovuto", hm(r.dov)));
     spieg.push(riga(r.p ? "Lavorato fino alla pausa" : "Lavorato (senza pausa)", hm(r.matt)));
     if (r.perm) spieg.push(riga(`+ ${esc(r.D)} (permesso o servizio)`, hm(r.perm)));
+    (r.X || []).forEach((x, k) => { const u = r.xu[k]; if (x.OG) spieg.push(riga(`+ ${esc(x.D)} ${hhmm(x.F)}–${hhmm(x.G)}`, hm(u.min))); else if (x.tipo === "P") spieg.push(riga(`${esc(x.D)} ${hhmm(x.F)}–${hhmm(x.G)} (da recuperare, non accreditato)`, hm(u.min))); else if (x.tipo === "A") spieg.push(riga(`+ ${esc(x.D)} ${hhmm(x.F)}–${hhmm(x.G)}`, hm(u.min))); });
     if (r.adgt) spieg.push(riga("+ ADG (ritardo da giustificare)", hm(r.adgt)));
     if (r.tipo === "P" && r.ovl) spieg.push(riga("− PNR sovrapposto alle timbrature", hm(r.ovl)));
     spieg.push(riga("= Accreditato la mattina", hm(r.macc), "sub"));
@@ -540,6 +616,7 @@ function disegnaPannello(tutto) {
     <div><span>Saldo</span><b class="${r.sg < 0 ? "neg" : ""}">${r.sg ? sgn(r.sg) : "0.00"}</b></div><div><span>Buono pasto</span><b>${r.buono ? "Sì" : "No"}</b></div></div>
     ${x.note.length ? `<div class="pnote${x.attn ? " attn" : ""}">${noteHtml(x)}</div>` : ""}${sapHtml}
     ${spieg.length ? `<details class="spieg"${tutto ? "" : " open"}><summary>Come è calcolato il saldo</summary><table>${spieg.join("")}</table></details>` : ""}`;
+  if (!tutto) { const ga = $("#gauto"); if (ga && !ga.contains(document.activeElement)) ga.innerHTML = giustAuto(st, r); }
   if (!tutto) { const tb = $("#dlgBody .timbra"); if (tb) { const nu = document.createElement("div"); nu.innerHTML = timbraBtn(i); tb.replaceWith(nu.firstElementChild || document.createTextNode("")); } }
 }
 
@@ -710,6 +787,7 @@ $("#pdf").addEventListener("change", async (ev) => {
       for (const [f] of CAMPI) delete g[f];
       v.pairs.slice(0, 4).forEach(([e, u], k) => { if (e) g[CAMPI[k * 2][0]] = SAP.toMin(e); if (u) g[CAMPI[k * 2 + 1][0]] = SAP.toMin(u); });
       if (v.cod) { g.D = v.cod; delete g.F; delete g.G; if (v.F) { g.F = SAP.toMin(v.F); g.G = SAP.toMin(v.G); } }
+      if (v.altri && v.altri.length) g.X = v.altri.map((a) => ({ D: a.cod, F: SAP.toMin(a.F), G: SAP.toMin(a.G) })); else if (v.cod) delete g.X;
       if (Object.keys(g).length) mm.giorni[d] = g; else delete mm.giorni[d];
     }
     markDirty("y" + r.anno + "m" + String(r.mese).padStart(2, "0"));
@@ -772,6 +850,13 @@ async function act(v) {
   if (v === "vaioggi") { vaiOggi(); return; }
   if (v === "piugiorni") { codicePiuGiorni(); return; }
   if (v === "gprev" || v === "gnext") { const nd = pannello + (v === "gprev" ? -1 : 1); if (nd >= 1 && nd <= E.daysInMonth(cur().anno, VIEW.m)) { pannello = nd; disegnaPannello(true); } return; }
+  if (v === "xadd") { pannelloX[pannello] = true; disegnaPannello(true); const sel = [...document.querySelectorAll('#dlg select[data-f^="X"]')].pop(); if (sel) sel.focus(); return; }
+  if (v === "xdel") {
+    const k = ultimoXdel, st = cur(), mm = st.mesi[VIEW.m], g = mm.giorni[pannello];
+    if (g && g.X && g.X[k]) { g.X.splice(k, 1); if (!g.X.length) delete g.X; tocca(mm, pannello); markMonth(VIEW.m); }
+    else delete pannelloX[pannello];
+    refreshMonth(); disegnaPannello(true); return;
+  }
   if (v === "gchiudi") { $("#dlg").close(); render("mese", VIEW.m); return; }
   if (v === "soloattn") { soloAttn = !soloAttn; $("#days").classList.toggle("solo", soloAttn); $("#kds").classList.toggle("solo", soloAttn); $("#kAttn").classList.toggle("on", soloAttn); return; }
   if (v === "extra") { extraOn = !$("#days").querySelector('th[data-x="E3"]'); render("mese", VIEW.m); return; }
@@ -909,7 +994,7 @@ function stampaMese() {
     const x = stato(st, m, r), i = r.inp || {}, sap0 = sapDi(st, m, r.d), sap = sap0 && (r.dov || sap0[0] || sap0[1] || r.sg) ? sap0 : null;
     const sapTot = sap ? sap[0] + sap[1] : null, diff = sap ? r.sg - sapTot : 0;
     if (sap) { nSap++; if (diff) nDiff++; }
-    const cod = r.D ? esc(r.D) + (i.F !== undefined ? ` ${hhmm(i.F)}–${hhmm(i.G)}` : "") : "";
+    const cod = (r.D ? esc(r.D) + (i.F !== undefined ? ` ${hhmm(i.F)}–${hhmm(i.G)}` : "") : "") + (i.X || []).map((x) => `<br>${esc(x.D || "?")} ${hhmm(x.F)}–${hhmm(x.G)}`).join("");
     const corta = (a) => { a = a.replace(/^⚠\s*/, "! ").replace(/ – timbrare .*$/, "").replace(/ entro il mese successivo$/, ""); return a.length > 70 ? a.slice(0, 68) + "…" : a; };
     const note = x.note.filter((a) => !a.startsWith("⚠ Diverso da SAP")).map((a) => esc(corta(a))).join("; ");
     return `<tr class="${r.dov === 0 ? "off" : ""}${diff ? " diff" : ""}${x.attn && !diff ? " attn" : ""}">
@@ -943,7 +1028,7 @@ function exportMonth() {
   const st = cur(), Y = E.calcYear(st), m = VIEW.v === "mese" ? VIEW.m : Y.meseRif, mr = Y.months[m - 1], s = mr.sum;
   const rows = [[`Cartellino presenze ${MESI[m - 1]} ${st.anno}`], [`Rientri: ${st.mesi[m].rientri}`], [],
     ["Giorno", "Gg", "Festività", "Cod.", "Dalle", "Alle", "E1", "U1", "E2", "U2", "E3", "U3", "E4", "U4", "Rimb. pasto", "Dovuto", "Pausa", "Timbrato", "Saldo mattina", "Saldo pomeriggio", "Saldo giorno", "ADG", "PNR", "Buono", "Uscita prevista", "Note"]];
-  for (const r of mr.days) { const i = r.inp || {}; rows.push([r.d, r.ggNome, r.fest, r.D, hhmm(i.F), hhmm(i.G), ...CAMPI.map(([f]) => hhmm(i[f])), i.P ? "sì" : "", r.dov ? hm(r.dov) : "", r.pausaShow !== null ? hm(r.pausaShow) : "", r.prest ? hm(r.prest) : "", r.sm ? hm(r.sm) : "", r.sp ? hm(r.sp) : "", r.sg ? hm(r.sg) : "", r.adgt ? hm(r.adgt) : "", r.pnr ? hm(r.pnr) : "", r.buono ? 1 : "", r.uscitaPrevista !== null ? hhmm(r.uscitaPrevista) : "", r.anomalie.join("; ")]); }
+  for (const r of mr.days) { const i = r.inp || {}; rows.push([r.d, r.ggNome, r.fest, [r.D, ...(i.X || []).map((x) => `${x.D} ${hhmm(x.F)}-${hhmm(x.G)}`)].filter(Boolean).join(" + "), hhmm(i.F), hhmm(i.G), ...CAMPI.map(([f]) => hhmm(i[f])), i.P ? "sì" : "", r.dov ? hm(r.dov) : "", r.pausaShow !== null ? hm(r.pausaShow) : "", r.prest ? hm(r.prest) : "", r.sm ? hm(r.sm) : "", r.sp ? hm(r.sp) : "", r.sg ? hm(r.sg) : "", r.adgt ? hm(r.adgt) : "", r.pnr ? hm(r.pnr) : "", r.buono ? 1 : "", r.uscitaPrevista !== null ? hhmm(r.uscitaPrevista) : "", r.anomalie.join("; ")]); }
   rows.push([], ["Riepilogo"], ["Ore dovute", hm(s.dov)], ["Ore timbrate", hm(s.prest)], ["Ore in eccesso", hm(s.ecc)], ["Ore in meno", hm(s.deb)], ["Saldo negativo riportato", hm(s.prev)], ["SALDO MESE", hm(s.sal)], ["Banca ore", hm(s.banca)], ["Straordinario", hm(s.str)], ["ADG", hm(s.adg)], ["PNR", hm(s.pnr)], ["PNR da recuperare", hm(s.prr)], ["Buoni pasto", s.buoni]);
   const MO = E.calcMonte(st, Y, m);
   const mrow = [[`Monte ore a fine ${MESI[m - 1]} ${st.anno}`], [], ["Codice", "Descrizione", "Unità", "Maturati", "Nel mese", "Totale da gennaio", "Residui"]];
