@@ -596,6 +596,33 @@ function segnaSel() {
   const c = document.querySelector(`.cal [data-giorno="${pannello}"]`); if (c) c.classList.add("sel");
 }
 function vistaPC() { try { return localStorage.getItem("cartellino-vista") || "tab"; } catch (e) { return "tab"; } }
+const ripristino = {};
+const CAMPI_T = ["H", "I", "J", "K", "L", "M", "N", "O"];
+function bottoneCanc(d, cls, lungo) {
+  const g = (cur().mesi[VIEW.m] || { giorni: {} }).giorni[d] || {}, k = store.current + "-" + VIEW.m + "-" + d;
+  if (ripristino[k] && !CAMPI_T.some((f) => g[f] !== undefined)) return `<button class="btn ${cls} ripr" data-act="gripr">↩ Ripristina${lungo ? " timbrature" : ""}</button>`;
+  return `<button class="btn ${cls}" data-act="gcanc" title="Cancella tutte le timbrature di questo giorno">🗑 Cancella${lungo ? " timbrature" : ""}</button>`;
+}
+function ripristinaTimbrature(d) {
+  const st = cur(), m = VIEW.m, k = store.current + "-" + m + "-" + d, prima = ripristino[k];
+  if (!prima) return;
+  const mm = st.mesi[m], g = mm.giorni[d] || (mm.giorni[d] = {});
+  CAMPI_T.forEach((f) => { if (prima[f] !== undefined) g[f] = prima[f]; });
+  delete ripristino[k]; tocca(mm, d); markMonth(m);
+  refreshMonth(); disegnaPannello(true); note("Timbrature ripristinate.");
+}
+function cancellaTimbrature(d) {
+  const st = cur(), m = VIEW.m, mm = st.mesi[m], g = mm && mm.giorni[d];
+  const campi = ["H", "I", "J", "K", "L", "M", "N", "O"];
+  if (!d || !g || !campi.some((f) => g[f] !== undefined)) { note("Nessuna timbratura da cancellare in questo giorno."); return; }
+  const prima = clone(g);
+  ripristino[store.current + "-" + m + "-" + d] = prima;
+  campi.forEach((f) => delete g[f]);
+  if (!Object.keys(g).length) delete mm.giorni[d];
+  tocca(mm, d); markMonth(m); store.nuovo = false;
+  refreshMonth(); disegnaPannello(true);
+  note(`Timbrature del ${d} ${MESI[m - 1].toLowerCase()} cancellate.`, false, [["Annulla", () => { if (VIEW.m === m) ripristinaTimbrature(d); }]]);
+}
 function chiudiDock() {
   pannello = 0; const g = document.querySelector(".mgrid"); if (g) g.classList.remove("aperto");
   const b = $("#dockBody"); if (b) b.innerHTML = ""; segnaSel();
@@ -622,7 +649,7 @@ function disegnaPannello(tutto) {
       <button class="btn nav" data-act="gnext" aria-label="Giorno successivo" ${d === nd ? "disabled" : ""}>›</button></div>
       <p class="muted">${r.dov ? `Dovuto ${hm(r.dov)}${r.rie ? " · giorno di rientro" : ""}` : "Giornata non lavorativa"}${r.fest ? ` · ${esc(r.fest)}` : ""}</p>
       ${x.today && r.dov && !r.giust ? timbraBtn(i) : ""}
-      <div class="pgrid2"><div class="pblock"><h3>Timbrature</h3><div class="pts">${t("H", "Entrata 1")}${t("I", "Uscita 1")}${t("J", "Entrata 2")}${t("K", "Uscita 2")}${t("L", "Entrata 3")}${t("M", "Uscita 3")}${t("N", "Entrata 4")}${t("O", "Uscita 4")}</div></div>
+      <div class="pgrid2"><div class="pblock"><h3 class="pth">Timbrature ${bottoneCanc(d, "canct")}</h3><div class="pts">${t("H", "Entrata 1")}${t("I", "Uscita 1")}${t("J", "Entrata 2")}${t("K", "Uscita 2")}${t("L", "Entrata 3")}${t("M", "Uscita 3")}${t("N", "Entrata 4")}${t("O", "Uscita 4")}</div></div>
       <div class="pblock"><h3>Giustificativi</h3>
       <div id="gauto">${giustAuto(st, r)}</div>
       <details class="gman"${manualeAperto(st, r) ? " open" : ""}><summary>Giornata intera o altro orario</summary>
@@ -632,7 +659,7 @@ function disegnaPannello(tutto) {
       </details>
       <label class="chk"><input type="checkbox" data-d="${d}" data-f="P"${i.P ? " checked" : ""}> Pasto rimborsato (trasferta)</label></div></div>
       <div id="pnRes"></div>`;
-    if (!dock) $("#dlgFoot").innerHTML = `<button class="btn pri" data-act="gchiudi">Fatto</button>`;
+    if (!dock) $("#dlgFoot").innerHTML = `${bottoneCanc(d, "canc", true)}<button class="btn pri" data-act="gchiudi">Fatto</button>`;
   }
   const sap = sapDi(st, m, d);
   const riga = (l, v, cls) => `<tr class="${cls || ""}"><td>${l}</td><td>${v}</td></tr>`;
@@ -906,6 +933,8 @@ async function act(v) {
     refreshMonth(); disegnaPannello(true); return;
   }
   if (v === "dchiudi") { chiudiDock(); return; }
+  if (v === "gcanc") { cancellaTimbrature(pannello); return; }
+  if (v === "gripr") { ripristinaTimbrature(pannello); return; }
   if (v === "vtab" || v === "vcal") { try { localStorage.setItem("cartellino-vista", v === "vcal" ? "cal" : "tab"); } catch (e) {} const g = document.querySelector(".mgrid"); if (g) { g.classList.toggle("vcal", v === "vcal"); g.classList.toggle("vtab", v === "vtab"); } document.querySelectorAll(".vsw button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.act === v)); return; }
   if (v === "gchiudi") { $("#dlg").close(); render("mese", VIEW.m); return; }
   if (v === "soloattn") { soloAttn = !soloAttn; $("#days").classList.toggle("solo", soloAttn); $("#kds").classList.toggle("solo", soloAttn); $("#kAttn").classList.toggle("on", soloAttn); return; }
