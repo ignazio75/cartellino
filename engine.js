@@ -145,8 +145,11 @@
     const matt = p === 0 ? wnp : ba[0] + (p >= 2 ? ba[1] : 0) + (p >= 3 ? ba[2] : 0);
     const pom = p === 0 ? npm : sumBa - matt;
     const ppom = OG && FG ? max(0, G - max(F, P.PausaDa)) : 0;
+    /* pausa coperta da un PNR lungo (oltre 15 min dopo l'ingresso): non si arrotonda a 0:30 */
+    const pausaPNR = pnrLungo && p > 0 && [tipo === "P" && FG ? { F, G } : null, ...X.filter((x) => x.tipo === "P")]
+      .some((j) => j && j.F <= up + 1 && j.G >= rp - 1);
     let defp = 0;
-    if (D === "BRK") defp = 0;
+    if (D === "BRK" || pausaPNR) defp = 0;
     else if (p === 0 && npm + ppom > 0 && rie && D !== "MIS" && D !== "SER") defp = min(npm + ppom, P.PausaMin);
     else if (pom > 0 && pausav !== null) {
       if (OG && FG && F <= up && G >= rp) defp = 0;
@@ -174,13 +177,13 @@
     /* con la pausa pranzo già timbrata (uscita 1 dalle 13:00 e rientro, senza timbrature 3 e 4):
        uscita = rientro + (dovuto - mattina accreditata) + pausa da integrare (arrotondamento a 0:30), come la colonna AD dell'Excel */
     if (uscitaPrevista !== null && has(I) && has(J) && J > I && I >= P.PausaDa && ![L, M, Nn, O].some(has)) {
-      const integra = D === "BRK" ? 0 : OG && FG && F <= up && G >= rp ? 0 : !rie && N(pausa) >= P.PausaValida && up <= P.PausaArrotonda ? max(0, P.PausaMin - pausav) : 0;
+      const integra = D === "BRK" || pausaPNR ? 0 : OG && FG && F <= up && G >= rp ? 0 : !rie && N(pausa) >= P.PausaValida && up <= P.PausaArrotonda ? max(0, P.PausaMin - pausav) : 0;
       const u = max(J, J + dov - macc + integra);
       uscitaPrevista = u > P.UscitaMax ? null : u;
     }
     const sett = Math.floor((d + weekday(y, m, 1) - 2) / 7) + 1;
     const res = { d, gg, ggNome: GG[gg - 1], fest, rie, dov, D, Dauto: auto && D !== "", tipo, b: blk, bt, g: [g1, g2, g3], p, pausa, up, rp, pausav, ritin, rit, giust, mdov, pdov,
-      ba, adgman, pnrman, ovl, perm, permLordo, serCutM, oltreCod, serCut, serOltre, adgt, pnr, usog, usom, X, xu, prima, pnrLungo, cov, permX, pnrX, adgX, wnp, npm, npsap, t15, tagl, matt, pom, defp, extra, attivo, macc, sm, sp, sg,
+      ba, adgman, pnrman, ovl, perm, permLordo, serCutM, oltreCod, serCut, serOltre, adgt, pnr, usog, usom, X, xu, prima, pnrLungo, pausaPNR, cov, permX, pnrX, adgX, wnp, npm, npsap, t15, tagl, matt, pom, defp, extra, attivo, macc, sm, sp, sg,
       ecc: max(0, sg), deb: max(0, -sg), prest, sett, buono, ue, s15, ritt, oltre, ppom, uscitaPrevista, inp };
     res.anomalie = anomalie(st, res);
     res.pausaShow = pausa === null ? null : pausa + defp;

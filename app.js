@@ -167,7 +167,12 @@ function render(v, m) {
   else if (v === "monte") el.innerHTML = monteView(st, Y);
   else if (v === "param") el.innerHTML = paramView(st);
   else el.innerHTML = yearView(st, Y);
-  if (pannello) { if (v === "mese") disegnaPannello(true); else $("#dlg").close(); }
+  if (v === "mese" && inDock()) {
+    const t = oggi(), nd = E.daysInMonth(st.anno, m);
+    if (!pannello || pannelloM !== m || pannello > nd) pannello = st.anno === t.y && m === t.m ? t.d : 1;
+    pannelloM = m; disegnaPannello(true);
+    const tp = document.querySelector(".top"); if (tp) document.documentElement.style.setProperty("--toph", tp.offsetHeight + 12 + "px");
+  } else if (pannello) { if (v === "mese") disegnaPannello(true); else { $("#dlg").close(); if (DOCK.matches) pannello = 0; } }
 }
 
 function emptyView() {
@@ -282,7 +287,8 @@ function monthView(st, Y, m) {
     </div>
   </section>
   <ul class="alerts" id="alerts">${alertsOf(st, s, m)}</ul>
-  ${calHtml(st, mr, m, st8)}
+  <div class="mgrid"><aside class="side">${calHtml(st, mr, m, st8)}<section class="dock" id="dock" aria-label="Dettaglio del giorno selezionato"><div id="dockBody"></div></section></aside>
+  <div class="mmain">
   <div class="bar2">
     ${oggi().y === st.anno && oggi().m === m ? '<button class="chip" data-act="vaioggi">Vai a oggi</button>' : ""}
     <button class="chip" data-act="piugiorni">Codice su più giorni…</button>
@@ -292,12 +298,14 @@ function monthView(st, Y, m) {
     <span class="leg"><i class="sw attn"></i>da controllare <i class="sw tod"></i>oggi <i class="sw off"></i>non lavorativo</span>
   </div>
   <div class="tw"><table class="days${soloAttn ? " solo" : ""}" id="days"><thead><tr>
-    <th class="g">Giorno</th><th>Cod.</th><th>Dalle</th><th>Alle</th>
+    <th class="g">Giorno</th><th>Cod.</th><th class="dk">Dalle</th><th class="dk">Alle</th>
     ${ex.map(([, l], i) => `<th data-x="${l}"${i === 0 ? ' class="grp"' : ""}>${l}</th>`).join("")}
-    <th class="grp pvh">Uscita<br>prevista</th><th>Saldo</th><th class="anh">Note</th><th>Dovuto</th><th>Timbr.</th><th>Pausa</th><th>Buono<br>pasto</th><th>Rimb.<br>pasto</th>
+    <th class="grp pvh">Uscita<br>prevista</th><th>Saldo</th><th class="anh">Note</th><th class="dk">Dovuto</th><th class="dk">Timbr.</th><th class="dk">Pausa</th><th>Buono<br>pasto</th><th class="dk">Rimb.<br>pasto</th>
   </tr></thead><tbody>${mr.days.map((r, k) => dayRow(st, r, st8[k], ex, uso)).join("")}</tbody></table></div>
   <div class="cardsday${soloAttn ? " solo" : ""}" id="kds">${cardsHtml(st, mr, m, st8)}</div>
+  <p class="legend dockhint">Clicca un giorno della tabella o del calendario: a destra trovi il dettaglio, i giustificativi (anche più di uno nello stesso giorno) e come è calcolato il saldo.</p>
   <p class="legend">Dovuto ${E.tm(st.params.DovutoMe)} nei giorni di rientro (${esc(mm.rientri)}), ${E.tm(s.dovNR)} negli altri. Orari: scrivi 8:57 oppure 0857. "Cod." vuoto: se c'è un ritardo l'app mette ADG da sola. Per una trasferta (MIS) con pasto rimborsato spunta "Rimb. pasto".</p>
+  </div></div>
   ${weeksHtml(s)}`;
 }
 function noteSaldo(s, m) {
@@ -312,11 +320,15 @@ function dayRow(st, r, x, ex, uso) {
   const t = (f) => `<input class="tm${i[f] !== undefined ? " v" : ""}" inputmode="numeric" maxlength="5" placeholder="--:--" data-d="${r.d}" data-f="${f}" value="${hhmm(i[f])}" aria-label="${f} giorno ${r.d}">`;
   const nasc = ex.length === 4 && ["L", "M", "N", "O"].some((f) => i[f] !== undefined);
   return `<tr id="r${r.d}" class="${rowClass(r, x)}"><td class="g"><b>${r.d}</b> ${r.ggNome}${r.rie && r.dov ? '<em title="giorno di rientro">R</em>' : ""}${nasc ? '<em class="x" title="ci sono entrate/uscite 3 e 4 nascoste">+E3</em>' : ""}${r.fest ? `<i>${esc(r.fest)}</i>` : ""}</td>
-  <td><select data-d="${r.d}" data-f="D" aria-label="Codice giorno ${r.d}">${codiceOpzioni(st, i.D, r.Dauto ? "auto" : "—", uso)}</select><div class="auto" id="a${r.d}">${r.Dauto ? "ADG" : ""}</div>${(i.X || []).length ? `<div class="xb" title="${esc(i.X.map((x) => `${x.D || "?"} ${hhmm(x.F)}–${hhmm(x.G)}`).join(", "))}">+${esc(i.X.map((x) => x.D || "?").join(" +"))}</div>` : ""}</td>
-  <td>${t("F")}</td><td>${t("G")}</td>
+  <td><select data-d="${r.d}" data-f="D" aria-label="Codice giorno ${r.d}">${codiceOpzioni(st, i.D, r.Dauto ? "auto" : "—", uso)}</select><div class="auto" id="a${r.d}">${r.Dauto ? "ADG" : ""}</div>${xbHtml(r)}</td>
+  <td class="dk">${t("F")}</td><td class="dk">${t("G")}</td>
   ${ex.map(([f], k) => `<td${k === 0 ? ' class="grp"' : ""}>${t(f)}</td>`).join("")}
   ${calcCells(r, x)}
-  <td><input type="checkbox" data-d="${r.d}" data-f="P"${i.P ? " checked" : ""} aria-label="Rimborso pasto giorno ${r.d}"></td></tr>`;
+  <td class="dk"><input type="checkbox" data-d="${r.d}" data-f="P"${i.P ? " checked" : ""} aria-label="Rimborso pasto giorno ${r.d}"></td></tr>`;
+}
+function xbHtml(r) {
+  const X = (r.inp || {}).X || [];
+  return `<button class="xb${X.length ? "" : " vuoto"}" id="x${r.d}" data-giorno="${r.d}" title="${esc(X.length ? X.map((x) => `${x.D || "?"} ${hhmm(x.F)}–${hhmm(x.G)}`).join(", ") : "Aggiungi un altro giustificativo")}">${X.length ? "+" + esc(X.map((x) => x.D || "?").join(" +")) : "+ giust."}</button>`;
 }
 function noteHtml(x) { return x.note.map((a) => `<span class="${INFO(a) ? "ni" : a.startsWith("⚠") || /mancante|Codice non/.test(a) ? "nw" : "na"}">${esc(a)}</span>`).join(""); }
 function calcCells(r, x) {
@@ -324,8 +336,8 @@ function calcCells(r, x) {
   return `<td class="grp" id="c${r.d}f">${pv ? `<span class="pv">${pv}</span>` : ""}</td>
   <td id="c${r.d}d">${r.sg ? `<span class="sg ${r.sg < 0 ? "neg" : "pos"}">${sgn(r.sg)}</span>` : ""}${x && x.sap ? `<small class="sapm${x.sapd ? " ko" : ""}" title="Saldo SAP">SAP ${sgn(x.sap)}</small>` : ""}</td>
   <td class="an" id="c${r.d}g">${noteHtml(x)}</td>
-  <td class="num" id="c${r.d}a">${r.dov ? hm(r.dov) : ""}</td><td class="num" id="c${r.d}c">${r.prest ? hm(r.prest) : ""}</td>
-  <td class="num" id="c${r.d}b">${r.pausaShow !== null ? hm(r.pausaShow) : ""}</td>
+  <td class="num dk" id="c${r.d}a">${r.dov ? hm(r.dov) : ""}</td><td class="num dk" id="c${r.d}c">${r.prest ? hm(r.prest) : ""}</td>
+  <td class="num dk" id="c${r.d}b">${r.pausaShow !== null ? hm(r.pausaShow) : ""}</td>
   <td id="c${r.d}e">${r.buono ? '<span class="bu">✔</span>' : ""}</td>`;
 }
 function weeksHtml(s) {
@@ -344,7 +356,11 @@ function refreshMonth() {
     for (const c of [...tmp.firstChild.children]) { const o = document.getElementById(c.id); o.className = c.className; o.innerHTML = c.innerHTML; }
     const a = $("#a" + r.d); if (a) a.textContent = r.Dauto ? "ADG" : "";
     const sel = tr.querySelector('select[data-f="D"] option[value=""]'); if (sel) sel.textContent = r.Dauto ? "auto" : "—";
-    tr.querySelectorAll("input.tm").forEach((el) => el.classList.toggle("v", !!el.value));
+    const ii = r.inp || {};
+    tr.querySelectorAll("input.tm").forEach((el) => { if (el !== document.activeElement) el.value = hhmm(ii[el.dataset.f]); el.classList.toggle("v", !!el.value); });
+    const sd = tr.querySelector('select[data-f="D"]'); if (sd && sd !== document.activeElement && sd.value !== (ii.D || "")) { const tmp2 = document.createElement("select"); tmp2.innerHTML = codiceOpzioni(st, ii.D, r.Dauto ? "auto" : "—"); sd.innerHTML = tmp2.innerHTML; sd.value = ii.D || ""; }
+    const pc = tr.querySelector('input[data-f="P"]'); if (pc) pc.checked = !!ii.P;
+    const xb = $("#x" + r.d); if (xb) { const tmp3 = document.createElement("div"); tmp3.innerHTML = xbHtml(r); xb.replaceWith(tmp3.firstElementChild); }
   }
   $("#kSal").textContent = s.compilato ? sgn(s.sal) : "—"; $("#kSal").parentElement.classList.toggle("neg", s.sal < 0);
   $("#kNote").textContent = noteSaldo(s, m); $("#kDov").textContent = hm(s.dov); $("#kPre").textContent = hm(s.prest);
@@ -384,7 +400,8 @@ document.addEventListener("change", (ev) => {
       if (v === null) delete g[f]; else g[f] = v; t.value = hhmm(v);
     }
     if (!Object.keys(g).length) delete mm.giorni[d];
-    document.querySelectorAll(`input[data-d="${d}"][data-f="${f}"]`).forEach((el) => { if (el !== t) el.value = t.value; });
+    document.querySelectorAll(`[data-d="${d}"][data-f="${f}"]`).forEach((el) => { if (el === t) return; if (el.type === "checkbox") el.checked = t.checked; else el.value = t.value; });
+    if (inDock() && d === pannello && !$("#dock").contains(t) && /^(D|X)/.test(f)) { markMonth(VIEW.m); store.nuovo = false; refreshMonth(); disegnaPannello(true); return; }
     markMonth(VIEW.m); store.nuovo = false; refreshMonth(); return;
   }
   const box = t.closest && t.closest("[data-rie]");
@@ -504,7 +521,7 @@ function cardsHtml(st, mr, m, st8) {
 }
 
 /* ---------- pannello del giorno ---------- */
-let pannello = 0;
+let pannello = 0, pannelloM = 0;
 const pannelloX = {};
 let ultimoXdel = 0;
 document.addEventListener("click", (ev) => { const b = ev.target.closest('[data-act="xdel"]'); if (b) ultimoXdel = +b.dataset.k || 0; }, true);
@@ -562,7 +579,17 @@ function giustX(st, d, k, x) {
   return `<div class="gx"><label class="pf w"><span>Giustificativo ${k + 2}</span><select data-d="${d}" data-f="X${k}D" aria-label="Codice giustificativo ${k + 2} giorno ${d}">${opz}</select></label>
     <div class="pts">${tt("F", "Dalle")}${tt("G", "Alle")}</div><button class="lnk del" data-act="xdel" data-k="${k}" aria-label="Rimuovi giustificativo ${k + 2}">Rimuovi</button></div>`;
 }
+/* PC (schermo largo): il dettaglio del giorno sta fisso a destra della tabella invece che in una finestra */
+const DOCK = matchMedia("(min-width: 1200px)");
+const inDock = () => DOCK.matches && !!document.getElementById("dockBody");
+function segnaSel() {
+  document.querySelectorAll("#days tr.sel, .cal .cd.sel").forEach((e) => e.classList.remove("sel"));
+  if (!inDock() || !pannello) return;
+  const tr = $("#r" + pannello); if (tr) tr.classList.add("sel");
+  const c = document.querySelector(`.cal [data-giorno="${pannello}"]`); if (c) c.classList.add("sel");
+}
 function apriGiorno(d) {
+  if (inDock()) { pannello = d; pannelloM = VIEW.m; disegnaPannello(true); return; }
   pannello = d;
   const dl = $("#dlg"); dl.classList.add("giorno");
   disegnaPannello(true);
@@ -573,9 +600,10 @@ function disegnaPannello(tutto) {
   const st = cur(), m = VIEW.m, d = pannello; if (!d || VIEW.v !== "mese") return;
   const Y = E.calcYear(st), mr = Y.months[m - 1], r = mr.days[d - 1], x = stato(st, m, r), i = r.inp || {};
   const nd = mr.days.length;
+  const dock = inDock(), body = dock ? $("#dockBody") : $("#dlgBody");
   if (tutto) {
     const t = (f, l) => `<label class="pf"><span>${l}</span><input class="tm${i[f] !== undefined ? " v" : ""}" inputmode="numeric" maxlength="5" placeholder="--:--" data-d="${d}" data-f="${f}" value="${hhmm(i[f])}" aria-label="${l} giorno ${d}"></label>`;
-    $("#dlgBody").innerHTML = `<div class="ph"><button class="btn nav" data-act="gprev" aria-label="Giorno precedente" ${d === 1 ? "disabled" : ""}>‹</button>
+    body.innerHTML = `<div class="ph"><button class="btn nav" data-act="gprev" aria-label="Giorno precedente" ${d === 1 ? "disabled" : ""}>‹</button>
       <h2>${["Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato", "Domenica"][r.gg - 1]} ${d} ${MESI[m - 1].toLowerCase()} ${st.anno}</h2>
       <button class="btn nav" data-act="gnext" aria-label="Giorno successivo" ${d === nd ? "disabled" : ""}>›</button></div>
       <p class="muted">${r.dov ? `Dovuto ${hm(r.dov)}${r.rie ? " · giorno di rientro" : ""}` : "Giornata non lavorativa"}${r.fest ? ` · ${esc(r.fest)}` : ""}</p>
@@ -590,7 +618,7 @@ function disegnaPannello(tutto) {
       </details>
       <label class="chk"><input type="checkbox" data-d="${d}" data-f="P"${i.P ? " checked" : ""}> Pasto rimborsato (trasferta)</label></div></div>
       <div id="pnRes"></div>`;
-    $("#dlgFoot").innerHTML = `<button class="btn pri" data-act="gchiudi">Fatto</button>`;
+    if (!dock) $("#dlgFoot").innerHTML = `<button class="btn pri" data-act="gchiudi">Fatto</button>`;
   }
   const sap = sapDi(st, m, d);
   const riga = (l, v, cls) => `<tr class="${cls || ""}"><td>${l}</td><td>${v}</td></tr>`;
@@ -620,7 +648,8 @@ function disegnaPannello(tutto) {
     ${x.note.length ? `<div class="pnote${x.attn ? " attn" : ""}">${noteHtml(x)}</div>` : ""}${sapHtml}
     ${spieg.length ? `<details class="spieg"${tutto ? "" : " open"}><summary>Come è calcolato il saldo</summary><table>${spieg.join("")}</table></details>` : ""}`;
   if (!tutto) { const ga = $("#gauto"); if (ga && !ga.contains(document.activeElement)) ga.innerHTML = giustAuto(st, r); }
-  if (!tutto) { const tb = $("#dlgBody .timbra"); if (tb) { const nu = document.createElement("div"); nu.innerHTML = timbraBtn(i); tb.replaceWith(nu.firstElementChild || document.createTextNode("")); } }
+  segnaSel();
+  if (!tutto) { const tb = body.querySelector(".timbra"); if (tb) { const nu = document.createElement("div"); nu.innerHTML = timbraBtn(i); tb.replaceWith(nu.firstElementChild || document.createTextNode("")); } }
 }
 
 /* ---------- codice su più giorni (ferie ecc.) ---------- */
@@ -660,10 +689,16 @@ function vaiOggi() {
     if (el) { el.scrollIntoView({ block: "center", behavior: "smooth" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1600); }
   }, 60);
 }
+document.addEventListener("focusin", (ev) => {
+  if (!inDock() || VIEW.v !== "mese") return;
+  const tr = ev.target.closest && ev.target.closest("#days tr[id^='r']");
+  if (tr && +tr.id.slice(1) !== pannello) apriGiorno(+tr.id.slice(1));
+});
+DOCK.addEventListener("change", () => { if (VIEW.v !== "mese") return; const dl = $("#dlg"); if (dl.open && dl.classList.contains("giorno")) dl.close(); render("mese", VIEW.m); });
 document.addEventListener("click", (ev) => {
   if (ev.target.closest("#dlg")) return;
   const g = ev.target.closest("[data-giorno]");
-  if (g && VIEW.v === "mese") { apriGiorno(+g.dataset.giorno); return; }
+  if (g && VIEW.v === "mese") { if (g.classList.contains("vuoto")) pannelloX[+g.dataset.giorno] = true; apriGiorno(+g.dataset.giorno); return; }
   const td = ev.target.closest("#days td.g");
   if (td && VIEW.v === "mese") apriGiorno(+td.parentElement.id.slice(1));
 });
@@ -853,7 +888,7 @@ async function act(v) {
   if (v === "vaioggi") { vaiOggi(); return; }
   if (v === "piugiorni") { codicePiuGiorni(); return; }
   if (v === "gprev" || v === "gnext") { const nd = pannello + (v === "gprev" ? -1 : 1); if (nd >= 1 && nd <= E.daysInMonth(cur().anno, VIEW.m)) { pannello = nd; disegnaPannello(true); } return; }
-  if (v === "xadd") { pannelloX[pannello] = true; disegnaPannello(true); const sel = [...document.querySelectorAll('#dlg select[data-f^="X"]')].pop(); if (sel) sel.focus(); return; }
+  if (v === "xadd") { pannelloX[pannello] = true; disegnaPannello(true); const sel = [...document.querySelectorAll((inDock() ? "#dock" : "#dlg") + ' select[data-f^="X"]')].pop(); if (sel) sel.focus(); return; }
   if (v === "xdel") {
     const k = ultimoXdel, st = cur(), mm = st.mesi[VIEW.m], g = mm.giorni[pannello];
     if (g && g.X && g.X[k]) { g.X.splice(k, 1); if (!g.X.length) delete g.X; tocca(mm, pannello); markMonth(VIEW.m); }
@@ -1122,7 +1157,7 @@ window.Drive = (() => {
         const remoto = await scarica(id);
         if (remoto && remoto.years) {
           muto = true; let r; try { r = unisciDati(remoto); } finally { muto = false; } n = r.nGiorni + r.nAnni;
-          if (n) { store.nuovo = false; try { localStorage.setItem(LS, JSON.stringify(store)); } catch (e) {} flush(); if (!pannello) route(); }
+          if (n) { store.nuovo = false; try { localStorage.setItem(LS, JSON.stringify(store)); } catch (e) {} flush(); if (!pannello || inDock()) route(); }
         }
         id = cfg.fileId;
       }
@@ -1178,7 +1213,7 @@ setInterval(() => {
   if (g === giornoVisto) return;
   giornoVisto = g;
   if (document.activeElement && document.activeElement.matches("input, select")) return;
-  if (!pannello) route();
+  if (!pannello || inDock()) route();
 }, 60000);
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && new Date().toDateString() !== giornoVisto) { giornoVisto = new Date().toDateString(); if (!pannello) route(); } });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && new Date().toDateString() !== giornoVisto) { giornoVisto = new Date().toDateString(); if (!pannello || inDock()) route(); } });
 }
