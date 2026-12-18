@@ -43,7 +43,9 @@
     const rie = inList(ctx.rientri, gg) ? 1 : 0;
     const dov = gg > 5 || fest ? 0 : rie ? P.DovutoMe : ctx.dovNR;
     const pairs = [[H, I], [J, K], [L, M], [Nn, O]];
-    const blk = pairs.map(([e, u]) => (has(e) && has(u) ? max(0, min(u, P.UscitaMax) - e) : 0));
+    const inizio = P.IngressoMin ?? 420; /* l'orario di lavoro conta dalle 7:00 */
+    const blk = pairs.map(([e, u]) => (has(e) && has(u) ? max(0, min(u, P.UscitaMax) - max(e, inizio)) : 0));
+    const prima = pairs.reduce((s0, [e, u]) => s0 + (has(e) && has(u) ? max(0, min(u, inizio) - e) : 0), 0);
     const bt = blk[0] + blk[1] + blk[2] + blk[3];
     /* giustificativi aggiuntivi a ore (es. PNR per il ritardo + SER nel pomeriggio): [{D, F, G}] */
     const X = (inp.X || []).filter((x) => x && x.D && has(x.F) && has(x.G) && x.G > x.F)
@@ -75,7 +77,12 @@
     const pausav = p ? max(0, rp - max(up, P.PausaDa)) : null;
     const mdov = dov === 0 ? 0 : rie ? P.MattMe : dov;
     const pdov = dov === 0 ? 0 : rie ? P.PomMe : 0;
-    const ba = blk.map((b) => (D === "BRK" ? b : min(b, P.MaxBlocco)));
+    /* uscita giustificata con PNR più lunga della soglia (15 min) dopo l'ingresso: niente taglio oltre le 7 ore continue */
+    const sogliaPNR = P.SogliaPNR7 ?? 15;
+    const copreUscita = (a, b) => [[I, J], [K, L], [M, Nn]].some(([u, e]) => has(u) && has(e) && a <= u + 1 && b >= e - 1);
+    const pnrLungo = [tipo === "P" && FG ? { F, G } : null, ...X.filter((x) => x.tipo === "P")]
+      .some((j) => j && j.G - j.F > sogliaPNR && has(H) && j.F >= H - 1 && copreUscita(j.F, j.G));
+    const ba = blk.map((b) => (D === "BRK" || pnrLungo ? b : min(b, P.MaxBlocco)));
     const adgman = D === "ADG" && FG ? G - F : 0;
     const pnrman = D === "PNR" && FG ? G - F : 0;
     const ovl = FG ? pairs.reduce((s, [e, u]) => s + (has(e) && has(u) ? max(0, min(G, u) - max(F, e)) : 0), 0) : 0;
@@ -86,23 +93,41 @@
     if (X.length) [[I, J, g1, 1], [K, L, g2, 2], [M, Nn, g3, 3]].forEach(([u, e, gv, k]) => { if (gv !== null && k !== p) cov += min(gv, X.reduce((s2, x) => s2 + sovr(x.F, x.G, u, e), 0)); });
     const ritt = ritin + (dov === 0 ? 0 : extra - cov);
     const ovlDi = (a, b) => pairs.reduce((s2, [e, u]) => s2 + (has(e) && has(u) ? sovr(a, b, e, u) : 0), 0);
+    /* SER vale come lavoro: se insieme alle timbrature che lo toccano supera le 7 ore continue, l'eccedenza è tagliata */
+    const UM = P.UscitaMax;
+    const serTaglio = (Fs, Gs) => {
+      if (pnrLungo) return 0;
+      const Ge = min(Gs, UM);
+      let start = Fs, end = Ge;
+      pairs.forEach(([e, u]) => { if (has(e) && has(u)) { if (e <= Fs && u >= Fs - 1) start = min(start, e); if (e <= Ge + 1 && u >= Ge) end = max(end, min(u, UM)); } });
+      const tagliBlk = pairs.reduce((s0, [e, u], k) => s0 + (has(e) && has(u) && e >= start - 1 && min(u, UM) <= end + 1 ? blk[k] - ba[k] : 0), 0);
+      return max(0, end - start - P.MaxBlocco - tagliBlk);
+    };
+    let serCut = 0, serOltre = 0;
     let permX = 0, pnrX = 0, adgX = 0, ovlPX = 0, servX = 0;
     const xu = X.map((x) => {
-      const len = x.G - x.F, o = ovlDi(x.F, x.G);
-      if (x.OG) { const v = max(0, len - o); permX += v; if (x.D === "SER" || x.D === "MIS") servX += v; return { D: x.D, min: v, tipo: x.tipo }; }
+      const len = x.OG ? max(0, min(x.G, UM) - x.F) : x.G - x.F, o = ovlDi(x.F, x.G);
+      if (x.OG) {
+        serOltre += max(0, x.G - max(x.F, UM));
+        let v = max(0, len - o);
+        if (x.D === "SER") { const c = min(v, serTaglio(x.F, x.G)); v -= c; serCut += c; }
+        permX += v; if (x.D === "SER" || x.D === "MIS") servX += v; return { D: x.D, min: v, tipo: x.tipo }; }
       if (x.tipo === "P") { pnrX += len; ovlPX += o; return { D: x.D, min: len, tipo: x.tipo }; }
       if (x.tipo === "A") { adgX += len; return { D: x.D, min: len, tipo: x.tipo }; }
       return { D: x.D, min: 0, tipo: x.tipo };
     });
-    let perm = 0;
+    let perm = 0, permLordo = 0, serCutM = 0, oltreCod = 0;
     if (OG) {
       if (FG) {
-        const len = G - F;
+        const len = max(0, min(G, UM) - F);
+        oltreCod = max(0, G - max(F, UM));
         const misPausa = D === "MIS" && pausa === null && len - ovl + bt > P.MaxBlocco ? P.PausaMin : 0;
-        perm = max(0, len - ovl - misPausa);
-      } else perm = ritt;
+        permLordo = max(0, len - ovl - misPausa);
+        if (D === "SER") serCutM = min(permLordo, serTaglio(F, G));
+        perm = permLordo - serCutM;
+      } else perm = permLordo = ritt;
     }
-    const adgt = (tipo === "P" || (OG && !has(F) && !has(G)) ? 0 : adgman > 0 ? adgman : max(0, ritt - perm - (D === "BRK" && FG ? G - F : 0))) + adgX;
+    const adgt = (tipo === "P" || (OG && !has(F) && !has(G)) ? 0 : adgman > 0 ? adgman : max(0, ritt - permLordo - (D === "BRK" && FG ? G - F : 0))) + adgX;
     const pnr = (tipo === "P" ? (pnrman > 0 ? pnrman : ritt) : 0) + pnrX;
     const giust = tipo === "G" || (OG && perm === 0 && !has(H)) ? 1 : 0;
     const usog = dov === 0 ? 0 : giust ? 1 : tipo === "GO" && perm > 0 ? perm / dov : 0;
@@ -122,7 +147,7 @@
     const ppom = OG && FG ? max(0, G - max(F, P.PausaDa)) : 0;
     let defp = 0;
     if (D === "BRK") defp = 0;
-    else if (p === 0 && npm + ppom > 0 && rie && D !== "MIS") defp = min(npm + ppom, P.PausaMin);
+    else if (p === 0 && npm + ppom > 0 && rie && D !== "MIS" && D !== "SER") defp = min(npm + ppom, P.PausaMin);
     else if (pom > 0 && pausav !== null) {
       if (OG && FG && F <= up && G >= rp) defp = 0;
       else if (!rie && N(pausa) >= P.PausaValida && N(up) <= P.PausaArrotonda) defp = min(pom, max(0, P.PausaMin - pausav));
@@ -145,7 +170,7 @@
       const rientroTardi = N(P.RientroBuono) > 0 && rp !== null && rp >= P.RientroBuono && pom >= 60;
       buono = upEff >= P.PausaDa && (tot >= soglia || rientroTardi) ? 1 : 0;
     }
-    let uscitaPrevista = dov === 0 || giust || !has(H) ? null : H + (rie ? P.DovutoMe + P.PausaMin : ctx.dovNR);
+    let uscitaPrevista = dov === 0 || giust || !has(H) ? null : max(H, inizio) + (rie ? P.DovutoMe + P.PausaMin : ctx.dovNR);
     /* con la pausa pranzo già timbrata (uscita 1 dalle 13:00 e rientro, senza timbrature 3 e 4):
        uscita = rientro + (dovuto - mattina accreditata) + pausa da integrare (arrotondamento a 0:30), come la colonna AD dell'Excel */
     if (uscitaPrevista !== null && has(I) && has(J) && J > I && I >= P.PausaDa && ![L, M, Nn, O].some(has)) {
@@ -155,7 +180,7 @@
     }
     const sett = Math.floor((d + weekday(y, m, 1) - 2) / 7) + 1;
     const res = { d, gg, ggNome: GG[gg - 1], fest, rie, dov, D, Dauto: auto && D !== "", tipo, b: blk, bt, g: [g1, g2, g3], p, pausa, up, rp, pausav, ritin, rit, giust, mdov, pdov,
-      ba, adgman, pnrman, ovl, perm, adgt, pnr, usog, usom, X, xu, cov, permX, pnrX, adgX, wnp, npm, npsap, t15, tagl, matt, pom, defp, extra, attivo, macc, sm, sp, sg,
+      ba, adgman, pnrman, ovl, perm, permLordo, serCutM, oltreCod, serCut, serOltre, adgt, pnr, usog, usom, X, xu, prima, pnrLungo, cov, permX, pnrX, adgX, wnp, npm, npsap, t15, tagl, matt, pom, defp, extra, attivo, macc, sm, sp, sg,
       ecc: max(0, sg), deb: max(0, -sg), prest, sett, buono, ue, s15, ritt, oltre, ppom, uscitaPrevista, inp };
     res.anomalie = anomalie(st, res);
     res.pausaShow = pausa === null ? null : pausa + defp;
@@ -184,6 +209,7 @@
     if (r.npsap > 0) a.push(`⚠ DIFFERENZA SAP: ${hm(r.npsap)} lavorate dopo le 15:00 senza pausa, contate dal file ma non da SAP – segnalare all'ufficio personale`);
     if (r.tagl > 0) a.push(r.t15 > 0 ? `⚠ LAVORO SENZA PAUSA: orario tagliato alle ${tm(P.LimiteNoPausa)}, non accreditate ${hm(r.t15)} – timbrare la pausa pranzo per non perderle` : `Oltre ${tm(P.MaxBlocco)} senza pausa: tagliate ${hm(r.tagl)}`);
     if (r.oltre > 0) a.push(`Uscita oltre le ${tm(P.UscitaMax)}: non accreditate ${hm(r.oltre)}`);
+    if (r.prima > 0) a.push(`Ingresso prima delle ${tm(P.IngressoMin ?? 420)}: non accreditate ${hm(r.prima)}`);
     if (r.p > 0 && r.up < P.PausaDa && r.D !== "BRK") a.push(`Uscita per pausa prima delle ${tm(P.PausaDa)}`);
     if (r.defp > 0) a.push(r.pausav === null ? `Rientro senza pausa pranzo: detratti ${tm(P.PausaMin)}` : `Pausa ${hm(r.pausav)} arrotondata a ${tm(P.PausaMin)}`);
     if (r.extra - N(r.cov) - r.perm > 0) a.push(`Uscite extra (non lavorato ${hm(r.extra - N(r.cov) - r.perm)})`);
@@ -192,6 +218,10 @@
     if (i.P && r.D !== "MIS") a.push("Rimborso pasto spuntato senza codice MIS");
     if (r.D === "MIS" && i.P) a.push("Pasto rimborsato: niente buono");
     if (r.D === "MIS" && has(i.F) && has(i.G) && r.pausa === null && i.G - i.F - r.ovl + r.bt > P.MaxBlocco) a.push(`Trasferta oltre ${tm(P.MaxBlocco)}: detratta pausa pranzo di ${tm(P.PausaMin)}`);
+    if (r.oltreCod > 0) a.push(`${r.D} oltre le ${tm(P.UscitaMax)}: non accreditate ${hm(r.oltreCod)}`);
+    if (r.serCutM > 0) a.push(`SER oltre ${tm(P.MaxBlocco)} continue: tagliate ${hm(r.serCutM)}`);
+    if (r.serOltre > 0) a.push(`Giustificativi aggiuntivi oltre le ${tm(P.UscitaMax)}: non accreditate ${hm(r.serOltre)}`);
+    if (r.serCut > 0) a.push(`SER aggiuntivo oltre ${tm(P.MaxBlocco)} continue: tagliate ${hm(r.serCut)}`);
     return a;
   }
 
@@ -205,6 +235,7 @@
     const S = (k) => days.reduce((s, r) => s + N(r[k]), 0);
     const sm = {};
     sm.dov = S("dov"); sm.prest = S("prest"); sm.tagl = S("tagl"); sm.defp = S("defp"); sm.extra = S("extra"); sm.t15 = S("t15"); sm.npsap = S("npsap");
+    sm.oltre = S("oltre") + S("oltreCod") + S("serOltre"); sm.serCut = S("serCutM") + S("serCut");
     sm.smat = S("sm"); sm.spom = S("sp"); sm.ritin = S("ritin"); sm.pnr = S("pnr"); sm.perm = S("perm");
     sm.rientri = days.filter((r) => r.pom > 0).length; sm.buoni = S("buono");
     sm.hgg = days.filter((r) => r.D === "HGG").length; sm.agl = days.filter((r) => r.D === "AGL").length;

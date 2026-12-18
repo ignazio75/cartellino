@@ -252,8 +252,8 @@ dialog.giorno{max-width:min(820px,96vw)}
 #stampa{display:none}
 @media print{
   @page{size:A4 portrait;margin:9mm}
-  body.printing>*:not(#stampa){display:none!important}
-  body.printing{background:#fff!important}body.printing #stampa{display:block;color:#000;background:#fff;font:8.5pt/1.3 Arial,Helvetica,sans-serif}
+  body.printing>*:not(#stampa),body:has(#stampa.pronta)>*:not(#stampa){display:none!important}
+  body.printing,body:has(#stampa.pronta){background:#fff!important}#stampa.pronta{display:block;color:#000;background:#fff;font:8.5pt/1.3 Arial,Helvetica,sans-serif}
   #stampa h1{font-size:14pt;margin:0 0 2px}#stampa header p{margin:0 0 6px;font-size:8.5pt}
   #stampa table{border-collapse:collapse;width:100%}
   #stampa th,#stampa td{border:0.5pt solid #999;padding:1.5px 3px;text-align:center;white-space:nowrap}

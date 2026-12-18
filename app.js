@@ -157,6 +157,7 @@ function renderTop(Y) {
 }
 
 function render(v, m) {
+  const sp = document.getElementById("stampa"); if (sp) sp.classList.remove("pronta"); document.body.classList.remove("printing");
   VIEW = { v, m };
   const st = cur(), Y = E.calcYear(st);
   renderTop(Y);
@@ -217,6 +218,8 @@ function alertsOf(st, s, m) {
   const al = [];
   if (s.t15 > 0) al.push(["w", `${hm(s.t15)} ore lavorate senza pausa pranzo non accreditate (taglio alle ${E.tm(st.params.LimiteNoPausa)})`]);
   if (s.npsap > 0) al.push(["w", `${hm(s.npsap)} ore dopo le 15:00 contate qui ma non da SAP: da segnalare all'ufficio personale`]);
+  if (s.oltre > 0) al.push(["w", `${hm(s.oltre)} ore dopo le ${E.tm(st.params.UscitaMax)} non accreditate (timbrature e giustificativi)`]);
+  if (s.serCut > 0) al.push(["w", `${hm(s.serCut)} ore di uscita di servizio (SER) oltre ${E.tm(st.params.MaxBlocco)} continue non accreditate`]);
   if (s.adg > 0) al.push(["a", `Ore da giustificare (ADG): ${hm(s.adg)} – inserisci PNR o il giustificativo`]);
   if (s.prr > 0) al.push(["i", `PNR da recuperare entro ${m < 12 ? MESI[m].toLowerCase() : "gennaio"}: ${hm(s.prr)}`]);
   return al.map(([k, a]) => `<li class="${k}">${esc(a)}</li>`).join("");
@@ -720,8 +723,8 @@ function monteView(st, Y) {
 
 /* ---------------- parametri ---------------- */
 const PT = [["DovutoStd", "Orario nei giorni senza rientro (con 1 rientro)", "time"], ["DovutoMe", "Orario nel giorno di rientro", "time"], ["MattMe", "di cui mattina (giorno di rientro)", "time"], ["PomMe", "di cui pomeriggio (giorno di rientro)", "time"],
-  ["IngressoMax", "Ingresso massimo senza ritardo", "time"], ["PausaDa", "Inizio fascia pausa pranzo", "time"], ["PausaMin", "Pausa minima", "time"], ["MaxBlocco", "Lavoro continuativo massimo senza pausa", "time"],
-  ["LimiteNoPausa", "Senza pausa: accreditato fino alle", "time"], ["SogliaTaglio", "…se l'uscita è dopo le", "time"], ["UscitaMax", "Uscita massima accreditata", "time"], ["PausaValida", "Interruzione minima considerata pausa", "time"],
+  ["IngressoMin", "Inizio dell'orario di lavoro (prima non si conta)", "time"], ["IngressoMax", "Ingresso massimo senza ritardo", "time"], ["PausaDa", "Inizio fascia pausa pranzo", "time"], ["PausaMin", "Pausa minima", "time"], ["MaxBlocco", "Lavoro continuativo massimo senza pausa", "time"],
+  ["SogliaPNR7", "Uscita con PNR più lunga di questi minuti: nessun taglio oltre le 7 ore", "num"], ["LimiteNoPausa", "Senza pausa: accreditato fino alle", "time"], ["SogliaTaglio", "…se l'uscita è dopo le", "time"], ["UscitaMax", "Uscita massima accreditata", "time"], ["PausaValida", "Interruzione minima considerata pausa", "time"],
   ["PausaArrotonda", "Arrotonda a 0:30 le pause iniziate entro le", "time"], ["RientroBuono", "Buono pasto con rientro dalle", "time"], ["ExtraBuono", "Buono pasto: ore oltre il dovuto", "time"],
   ["SaldoIniziale", "Saldo negativo da dicembre precedente (minuti)", "num"], ["BancaIniziale", "Banca ore a inizio anno (ore decimali)", "num"], ["MeseLimiteAP", "Ferie AP: si consumano per prime fino al mese", "num"], ["OreGiornoFerie", "Ore di una giornata di ferie (FEO → giorni)", "num"],
   ["GiorniPomNoPausa", "Giorni senza pausa con ore dopo le 15 valide (es. Ve)", "text"]];
@@ -1016,10 +1019,10 @@ function stampaMese() {
     <tr><td class="l">ADG · PNR · PNR da recuperare</td><td>${hm(s.adg)} · ${hm(s.pnr)} · ${hm(s.prr)}</td></tr><tr><td class="l">Buoni pasto</td><td>${s.buoni}</td></tr></tbody></table>
     <table class="r"><thead><tr><th class="l">Monte ore a fine mese</th><th>Maturati</th><th>Nel mese</th><th>Da gennaio</th><th>Residui</th><th class="l"></th></tr></thead><tbody>${monte}</tbody></table></div>
   <footer>Righe evidenziate: saldo diverso da SAP (grigio scuro) o giorno da controllare (grigio chiaro). Generato il ${ora} con l'app Cartellino presenze.</footer>`;
-  document.body.classList.add("printing");
-  const fine = () => { document.body.classList.remove("printing"); removeEventListener("afterprint", fine); };
-  addEventListener("afterprint", fine);
-  setTimeout(() => { try { window.print(); } catch (e) { fine(); note("La stampa non è disponibile qui: apri l'app dal suo link per stampare o salvare in PDF.", true); } }, 50);
+  /* il rapporto resta pronto per la stampa finché non cambi pagina: su alcuni telefoni la stampa parte dopo
+     che window.print() è già tornato, e togliere subito il rapporto farebbe stampare la schermata dell'app */
+  el.classList.add("pronta"); document.body.classList.add("printing");
+  setTimeout(() => { try { window.print(); } catch (e) { note("La stampa non è disponibile qui: apri l'app dal suo link per stampare o salvare in PDF.", true); } }, 80);
 }
 
 /* esportazione del mese in Excel (solo valori) */
