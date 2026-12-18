@@ -169,8 +169,8 @@ function render(v, m) {
   else el.innerHTML = yearView(st, Y);
   if (v === "mese" && inDock()) {
     const t = oggi(), nd = E.daysInMonth(st.anno, m);
-    if (!pannello || pannelloM !== m || pannello > nd) pannello = st.anno === t.y && m === t.m ? t.d : 1;
-    pannelloM = m; disegnaPannello(true);
+    if (pannello && (pannelloM !== m || pannello > nd)) pannello = 0;
+    if (pannello) disegnaPannello(true); else chiudiDock();
     const tp = document.querySelector(".top"); if (tp) document.documentElement.style.setProperty("--toph", tp.offsetHeight + 12 + "px");
   } else if (pannello) { if (v === "mese") disegnaPannello(true); else { $("#dlg").close(); if (DOCK.matches) pannello = 0; } }
 }
@@ -303,7 +303,7 @@ function monthView(st, Y, m) {
     <th class="grp pvh">Uscita<br>prevista</th><th>Saldo</th><th class="anh">Note</th><th class="dk">Dovuto</th><th class="dk">Timbr.</th><th class="dk">Pausa</th><th>Buono<br>pasto</th><th class="dk">Rimb.<br>pasto</th>
   </tr></thead><tbody>${mr.days.map((r, k) => dayRow(st, r, st8[k], ex, uso)).join("")}</tbody></table></div>
   <div class="cardsday${soloAttn ? " solo" : ""}" id="kds">${cardsHtml(st, mr, m, st8)}</div>
-  <p class="legend dockhint">Clicca un giorno della tabella o del calendario: a destra trovi il dettaglio, i giustificativi (anche più di uno nello stesso giorno) e come è calcolato il saldo.</p>
+  <p class="legend dockhint">Clicca il numero di un giorno (nella tabella o nel calendario) per aprire a destra il dettaglio, i giustificativi (anche più di uno nello stesso giorno) e come è calcolato il saldo.</p>
   <p class="legend">Dovuto ${E.tm(st.params.DovutoMe)} nei giorni di rientro (${esc(mm.rientri)}), ${E.tm(s.dovNR)} negli altri. Orari: scrivi 8:57 oppure 0857. "Cod." vuoto: se c'è un ritardo l'app mette ADG da sola. Per una trasferta (MIS) con pasto rimborsato spunta "Rimb. pasto".</p>
   </div></div>
   ${weeksHtml(s)}`;
@@ -588,7 +588,12 @@ function segnaSel() {
   const tr = $("#r" + pannello); if (tr) tr.classList.add("sel");
   const c = document.querySelector(`.cal [data-giorno="${pannello}"]`); if (c) c.classList.add("sel");
 }
+function chiudiDock() {
+  pannello = 0; const g = document.querySelector(".mgrid"); if (g) g.classList.remove("aperto");
+  const b = $("#dockBody"); if (b) b.innerHTML = ""; segnaSel();
+}
 function apriGiorno(d) {
+  if (inDock() && pannello === d && !pannelloX[d] && document.querySelector(".mgrid.aperto")) { chiudiDock(); return; }
   if (inDock()) { pannello = d; pannelloM = VIEW.m; disegnaPannello(true); return; }
   pannello = d;
   const dl = $("#dlg"); dl.classList.add("giorno");
@@ -603,7 +608,8 @@ function disegnaPannello(tutto) {
   const dock = inDock(), body = dock ? $("#dockBody") : $("#dlgBody");
   if (tutto) {
     const t = (f, l) => `<label class="pf"><span>${l}</span><input class="tm${i[f] !== undefined ? " v" : ""}" inputmode="numeric" maxlength="5" placeholder="--:--" data-d="${d}" data-f="${f}" value="${hhmm(i[f])}" aria-label="${l} giorno ${d}"></label>`;
-    body.innerHTML = `<div class="ph"><button class="btn nav" data-act="gprev" aria-label="Giorno precedente" ${d === 1 ? "disabled" : ""}>‹</button>
+    if (dock) document.querySelector(".mgrid").classList.add("aperto");
+    body.innerHTML = `${dock ? '<button class="btn dclose" data-act="dchiudi" aria-label="Chiudi il dettaglio del giorno">✕ Chiudi</button>' : ""}<div class="ph"><button class="btn nav" data-act="gprev" aria-label="Giorno precedente" ${d === 1 ? "disabled" : ""}>‹</button>
       <h2>${["Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato", "Domenica"][r.gg - 1]} ${d} ${MESI[m - 1].toLowerCase()} ${st.anno}</h2>
       <button class="btn nav" data-act="gnext" aria-label="Giorno successivo" ${d === nd ? "disabled" : ""}>›</button></div>
       <p class="muted">${r.dov ? `Dovuto ${hm(r.dov)}${r.rie ? " · giorno di rientro" : ""}` : "Giornata non lavorativa"}${r.fest ? ` · ${esc(r.fest)}` : ""}</p>
@@ -689,11 +695,7 @@ function vaiOggi() {
     if (el) { el.scrollIntoView({ block: "center", behavior: "smooth" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1600); }
   }, 60);
 }
-document.addEventListener("focusin", (ev) => {
-  if (!inDock() || VIEW.v !== "mese") return;
-  const tr = ev.target.closest && ev.target.closest("#days tr[id^='r']");
-  if (tr && +tr.id.slice(1) !== pannello) apriGiorno(+tr.id.slice(1));
-});
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && inDock() && pannello) chiudiDock(); });
 DOCK.addEventListener("change", () => { if (VIEW.v !== "mese") return; const dl = $("#dlg"); if (dl.open && dl.classList.contains("giorno")) dl.close(); render("mese", VIEW.m); });
 document.addEventListener("click", (ev) => {
   if (ev.target.closest("#dlg")) return;
@@ -895,6 +897,7 @@ async function act(v) {
     else delete pannelloX[pannello];
     refreshMonth(); disegnaPannello(true); return;
   }
+  if (v === "dchiudi") { chiudiDock(); return; }
   if (v === "gchiudi") { $("#dlg").close(); render("mese", VIEW.m); return; }
   if (v === "soloattn") { soloAttn = !soloAttn; $("#days").classList.toggle("solo", soloAttn); $("#kds").classList.toggle("solo", soloAttn); $("#kAttn").classList.toggle("on", soloAttn); return; }
   if (v === "extra") { extraOn = !$("#days").querySelector('th[data-x="E3"]'); render("mese", VIEW.m); return; }

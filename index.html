@@ -239,7 +239,7 @@ dialog.giorno{max-width:min(820px,96vw)}
   .mmain{grid-column:1;grid-row:1;min-width:0}
   .side{grid-column:2;grid-row:1;position:sticky;top:var(--toph,110px);max-height:calc(100vh - var(--toph,110px) - 12px);overflow:auto;padding-bottom:4px}
   .side .cal{max-width:none}
-  .dock{display:block;margin-top:12px;background:var(--surf);border:1px solid var(--line);border-radius:14px;padding:12px 14px;box-shadow:var(--shadow)}
+  .mgrid.aperto .dock{display:block;margin-top:12px;background:var(--surf);border:1px solid var(--line);border-radius:14px;padding:12px 14px;box-shadow:var(--shadow)}
   .dock .ph h2{font-size:18px}.dock .pgrid2{grid-template-columns:minmax(0,1fr)}
   .dockhint{display:block}
   .days td.g{cursor:pointer}
@@ -248,7 +248,8 @@ dialog.giorno{max-width:min(820px,96vw)}
   .cal .cd.sel{outline:3px solid var(--pri);outline-offset:-1px}
   .mmain .bar2:first-child{margin-top:14px}
 }
-@media(min-width:1200px) and (max-width:1699px){.days .dk{display:none}}
+@media(min-width:1200px) and (max-width:1699px){.mgrid.aperto .days .dk{display:none}}
+.dclose{float:right;margin:-2px 0 6px 8px;font-size:13px;padding:6px 10px}
 .chk{display:flex;gap:8px;align-items:center;font-size:14px;margin-top:8px}
 .chk input{width:20px;height:20px}
 .pres{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
