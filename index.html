@@ -233,22 +233,33 @@ dialog.giorno{max-width:min(820px,96vw)}
 .gx{border-top:1px dashed var(--line);margin-top:8px;padding-top:8px}
 .days .xb{font-size:11px;font-weight:800;color:var(--pri);white-space:nowrap;max-width:80px;overflow:hidden;text-overflow:ellipsis;display:block;border:0;background:none;padding:2px 0;cursor:pointer;font-family:inherit;text-align:left}
 .days .xb:hover{text-decoration:underline}.days .xb.vuoto{opacity:0;font-weight:700}.days tr:hover .xb.vuoto,.days tr.sel .xb.vuoto,.days .xb.vuoto:focus{opacity:.8}
-.dock,.dockhint{display:none}
+.dock,.dockhint,.vsw,.cd .or{display:none}
+/* PC: tabella a tutta larghezza oppure calendario grande; il giorno si apre in un pannello laterale sopra la pagina */
 @media(min-width:1200px){
-  .mgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(380px,30vw);gap:16px;align-items:start}
-  .mmain{grid-column:1;grid-row:1;min-width:0}
-  .side{grid-column:2;grid-row:1;position:sticky;top:var(--toph,110px);max-height:calc(100vh - var(--toph,110px) - 12px);overflow:auto;padding-bottom:4px}
-  .side .cal{max-width:none}
-  .mgrid.aperto .dock{display:block;margin-top:12px;background:var(--surf);border:1px solid var(--line);border-radius:14px;padding:12px 14px;box-shadow:var(--shadow)}
-  .dock .ph h2{font-size:18px}.dock .pgrid2{grid-template-columns:minmax(0,1fr)}
+  .vsw{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;background:var(--surf)}
+  .vsw button{border:0;background:none;padding:8px 14px;font:inherit;font-weight:700;color:var(--soft);cursor:pointer}
+  .vsw button[aria-pressed="true"]{background:var(--pri);color:#fff}
+  .mgrid.vtab .side .cal{display:none}
+  .mgrid.vcal .mmain .tw{display:none}
+  .mgrid.vcal .side .cal{max-width:none;margin-top:12px;padding:14px 16px}
+  .mgrid.vcal .cal .ch span{font-size:13px;padding-bottom:4px}
+  .mgrid.vcal .cal .cg{gap:8px}
+  .mgrid.vcal .cd{min-height:96px;align-items:flex-start;justify-content:flex-start;padding:8px 10px;gap:3px;text-align:left;border:1px solid var(--line)}
+  .mgrid.vcal .cd.off{border-color:transparent}
+  .mgrid.vcal .cd b{font-size:17px}.mgrid.vcal .cd small{font-size:13px}
+  .mgrid.vcal .cd .or{display:block;font-size:12px;color:var(--ink);opacity:.8;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .mgrid.vcal .mmain{display:contents}.mgrid.vcal .bar2{order:0}.mgrid.vcal .side{order:1}.mgrid.vcal .mmain>:not(.bar2){order:2}
+  .mgrid{display:flex;flex-direction:column}.mgrid .side{order:2}.mgrid .mmain{order:1}
   .dockhint{display:block}
   .days td.g{cursor:pointer}
   .days tr.sel td{background:color-mix(in srgb,var(--pri) 12%,var(--surf))!important}
   .days tr.sel td.g{box-shadow:inset 4px 0 0 var(--pri)}
   .cal .cd.sel{outline:3px solid var(--pri);outline-offset:-1px}
-  .mmain .bar2:first-child{margin-top:14px}
+  .mgrid.aperto .dock{display:block;position:fixed;right:0;top:calc(var(--toph,110px) - 12px);bottom:0;width:min(470px,40vw);z-index:6;overflow:auto;
+    background:var(--surf);border-left:1px solid var(--line);box-shadow:-12px 0 32px rgba(0,0,0,.14);padding:14px 18px 24px;animation:dkin .18s ease-out}
+  @keyframes dkin{from{transform:translateX(30px);opacity:0}to{transform:none;opacity:1}}
+  .dock .ph h2{font-size:18px}.dock .pgrid2{grid-template-columns:minmax(0,1fr)}
 }
-@media(min-width:1200px) and (max-width:1699px){.mgrid.aperto .days .dk{display:none}}
 .dclose{float:right;margin:-2px 0 6px 8px;font-size:13px;padding:6px 10px}
 .chk{display:flex;gap:8px;align-items:center;font-size:14px;margin-top:8px}
 .chk input{width:20px;height:20px}

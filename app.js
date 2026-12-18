@@ -287,9 +287,10 @@ function monthView(st, Y, m) {
     </div>
   </section>
   <ul class="alerts" id="alerts">${alertsOf(st, s, m)}</ul>
-  <div class="mgrid"><aside class="side">${calHtml(st, mr, m, st8)}<section class="dock" id="dock" aria-label="Dettaglio del giorno selezionato"><div id="dockBody"></div></section></aside>
+  <div class="mgrid ${vistaPC() === "cal" ? "vcal" : "vtab"}"><aside class="side">${calHtml(st, mr, m, st8)}<section class="dock" id="dock" aria-label="Dettaglio del giorno selezionato"><div id="dockBody"></div></section></aside>
   <div class="mmain">
   <div class="bar2">
+    <span class="vsw" role="group" aria-label="Vista del mese"><button data-act="vtab" aria-pressed="${vistaPC() !== "cal"}">▤ Tabella</button><button data-act="vcal" aria-pressed="${vistaPC() === "cal"}">▦ Calendario</button></span>
     ${oggi().y === st.anno && oggi().m === m ? '<button class="chip" data-act="vaioggi">Vai a oggi</button>' : ""}
     <button class="chip" data-act="piugiorni">Codice su più giorni…</button>
     <button class="chip${soloAttn ? " on" : ""}" data-act="soloattn" id="kAttn" ${nAttn ? "" : "disabled"}><i class="dot"></i>${nAttn ? `${nAttn} ${nAttn === 1 ? "giorno" : "giorni"} da controllare` : "Nessun giorno da controllare"}</button>
@@ -303,7 +304,7 @@ function monthView(st, Y, m) {
     <th class="grp pvh">Uscita<br>prevista</th><th>Saldo</th><th class="anh">Note</th><th class="dk">Dovuto</th><th class="dk">Timbr.</th><th class="dk">Pausa</th><th>Buono<br>pasto</th><th class="dk">Rimb.<br>pasto</th>
   </tr></thead><tbody>${mr.days.map((r, k) => dayRow(st, r, st8[k], ex, uso)).join("")}</tbody></table></div>
   <div class="cardsday${soloAttn ? " solo" : ""}" id="kds">${cardsHtml(st, mr, m, st8)}</div>
-  <p class="legend dockhint">Clicca il numero di un giorno (nella tabella o nel calendario) per aprire a destra il dettaglio, i giustificativi (anche più di uno nello stesso giorno) e come è calcolato il saldo.</p>
+  <p class="legend dockhint">Clicca il numero di un giorno (nella tabella o nel calendario) per aprire il pannello del giorno a destra, con il dettaglio, i giustificativi (anche più di uno nello stesso giorno) e come è calcolato il saldo.</p>
   <p class="legend">Dovuto ${E.tm(st.params.DovutoMe)} nei giorni di rientro (${esc(mm.rientri)}), ${E.tm(s.dovNR)} negli altri. Orari: scrivi 8:57 oppure 0857. "Cod." vuoto: se c'è un ritardo l'app mette ADG da sola. Per una trasferta (MIS) con pasto rimborsato spunta "Rimb. pasto".</p>
   </div></div>
   ${weeksHtml(s)}`;
@@ -490,6 +491,12 @@ const sapDi = (st, m, d) => { const s = st.mesi[m].sap; return s && s[d] ? s[d] 
 const sapDiverso = (st, m, r) => { const s = sapDi(st, m, r.d); return s ? s[0] + s[1] !== r.sg : false; };
 
 /* ---------- mini calendario ---------- */
+function orariCal(r) {
+  const i = r.inp || {}, e = i.H, u = ["O", "M", "K", "I"].map((f) => i[f]).find((v) => v !== undefined);
+  const t = e !== undefined ? `${hhmm(e)}–${u !== undefined ? hhmm(u) : "…"}` : "";
+  const g = [i.D && (r.tipo === "O" || r.tipo === "P") && i.F !== undefined ? i.D : "", ...(i.X || []).map((x) => x.D)].filter(Boolean).join(" ");
+  return esc([t, g].filter(Boolean).join(" · "));
+}
 function calHtml(st, mr, m, st8) {
   const primo = E.weekday(st.anno, m, 1);
   const celle = [];
@@ -500,7 +507,7 @@ function calHtml(st, mr, m, st8) {
     else if (r.giust) c.push("giu"); else if (r.sg < 0) c.push("neg"); else if (r.sg > 0) c.push("pos"); else if (r.inp && Object.keys(r.inp).length) c.push("ok");
     if (x.today) c.push("tod");
     const sub = r.dov === 0 ? (r.fest ? "fest." : "") : r.giust || (r.D && !r.Dauto && r.tipo !== "O" && r.tipo !== "P") ? esc(r.D) : !x.futuro && (r.sg || (r.inp && Object.keys(r.inp).length)) ? sgn(r.sg) : "";
-    celle.push(`<button class="cd ${c.join(" ")}" data-giorno="${r.d}" aria-label="${r.ggNome} ${r.d}${sub ? ", " + sub : ""}"><b>${r.d}</b><small>${sub}</small></button>`);
+    celle.push(`<button class="cd ${c.join(" ")}" data-giorno="${r.d}" aria-label="${r.ggNome} ${r.d}${sub ? ", " + sub : ""}"><b>${r.d}</b><small>${sub}</small><span class="or">${orariCal(r)}</span></button>`);
   });
   return `<section class="cal" aria-label="Calendario del mese"><div class="ch">${["Lu", "Ma", "Me", "Gi", "Ve", "Sa", "Do"].map((g) => `<span>${g}</span>`).join("")}</div><div class="cg" id="calg">${celle.join("")}</div></section>`;
 }
@@ -588,6 +595,7 @@ function segnaSel() {
   const tr = $("#r" + pannello); if (tr) tr.classList.add("sel");
   const c = document.querySelector(`.cal [data-giorno="${pannello}"]`); if (c) c.classList.add("sel");
 }
+function vistaPC() { try { return localStorage.getItem("cartellino-vista") || "tab"; } catch (e) { return "tab"; } }
 function chiudiDock() {
   pannello = 0; const g = document.querySelector(".mgrid"); if (g) g.classList.remove("aperto");
   const b = $("#dockBody"); if (b) b.innerHTML = ""; segnaSel();
@@ -898,6 +906,7 @@ async function act(v) {
     refreshMonth(); disegnaPannello(true); return;
   }
   if (v === "dchiudi") { chiudiDock(); return; }
+  if (v === "vtab" || v === "vcal") { try { localStorage.setItem("cartellino-vista", v === "vcal" ? "cal" : "tab"); } catch (e) {} const g = document.querySelector(".mgrid"); if (g) { g.classList.toggle("vcal", v === "vcal"); g.classList.toggle("vtab", v === "vtab"); } document.querySelectorAll(".vsw button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.act === v)); return; }
   if (v === "gchiudi") { $("#dlg").close(); render("mese", VIEW.m); return; }
   if (v === "soloattn") { soloAttn = !soloAttn; $("#days").classList.toggle("solo", soloAttn); $("#kds").classList.toggle("solo", soloAttn); $("#kAttn").classList.toggle("on", soloAttn); return; }
   if (v === "extra") { extraOn = !$("#days").querySelector('th[data-x="E3"]'); render("mese", VIEW.m); return; }
