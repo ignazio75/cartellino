@@ -343,24 +343,37 @@ const bustaDi = (anno, m) => { const k = m + 2; return k > 12 ? `${MESI[k - 13].
 function bustaQuiHtml(st, Y, m) {
   if (m <= 2) return "";
   const c = E.calcCompensi(st, Y.months[m - 3], m - 2);
-  if (!c.totale && !c.strMin) return "";
-  return `<p class="msg" style="margin:10px 0">Nella busta paga di ${MESI[m - 1].toLowerCase()} arrivano da ${MESI[m - 3].toLowerCase()}: ${[c.totale ? `trasferte <b>${eu(c.totale)}</b> (indennità ${eu(c.tot)}, rimborso pasti ${eu(c.pasto)})` : "", c.strMin ? `<b>${E.hm(c.strMin)}</b> ore di straordinario pomeridiano (in busta paga <b>${oreDec(c.strMin)}</b> ore decimali)` : ""].filter(Boolean).join(" e ")}.</p>`;
+  if (!c.totale) return "";
+  return `<p class="msg" style="margin:10px 0">Nella busta paga di ${MESI[m - 1].toLowerCase()} arrivano le trasferte di ${MESI[m - 3].toLowerCase()}: <b>${eu(c.totale)}</b>${c.pasto ? ` (indennità ${eu(c.tot)} + rimborso pasti ${eu(c.pasto)})` : ""}.</p>`;
 }
 function compensiHtml(st, mr, m) {
   const c = E.calcCompensi(st, mr, m);
-  if (!c.trasf.length && !c.strMin) return "";
+  if (!c.trasf.length) return "";
   const P = st.params;
-  const righe = c.trasf.map((t) => `<tr${t.valida ? "" : ' class="muted"'}><td><button class="lnk" data-giorno="${t.d}">${t.d} ${t.gg || ""}</button></td><td style="text-align:left">${esc(t.dest)}</td><td>${t.km ?? "—"}</td>
-    <td>${hhmm(t.dalle)}–${hhmm(t.alle)}</td><td>${E.hm(t.min)}</td><td>${t.valida ? (t.tipo === "diaria" ? "Diaria" : "Oraria " + t.ore + " h") : "sotto le 4 ore"}</td>
-    <td>${t.valida ? eu(t.base) : ""}</td><td>${t.rid ? "− " + eu(t.rid) : ""}</td><td>${t.valida ? eu(t.indTot) : ""}</td><td>${t.valida ? eu(t.tot) : ""}</td><td>${t.pastoEur ? eu(t.pastoEur) : t.pasto && t.valida ? '<span class="muted">importo?</span>' : ""}</td><td><b>${t.valida ? eu(t.totPasto) : ""}</b></td></tr>`).join("");
-  return `<section class="sec comp"><h2>Trasferte e straordinari di ${MESI[m - 1].toLowerCase()}</h2>
-  <div class="compk"><div><b>${c.n}</b><span>trasferte (${c.nDiaria} a diaria, ${c.nOraria} orarie)</span></div><div><b>${eu(c.tot)}</b><span>importo trasferte</span></div><div><b>${eu(c.pasto)}</b><span>rimborso pasti (${c.nPasti})</span></div>
-  <div class="tot"><b>${eu(c.totale)}</b><span>trasferte + rimborso pasti · in busta paga di ${bustaDi(st.anno, m)}</span></div>
-  <div><b>${E.hm(c.strMin)}</b><span>ore di straordinario pomeridiano da liquidare (ore.minuti)</span></div>
-  <div><b>${oreDec(c.strMin)}</b><span>stesse ore come in busta paga di ${bustaDi(st.anno, m)} (ore decimali)</span></div></div>
-  ${c.trasf.length ? `<div class="scroll"><table class="t"><thead><tr><th>Giorno</th><th>Destinazione</th><th>Km</th><th>Uscita–rientro</th><th>Durata</th><th>Tipo</th><th>Importo</th><th>Riduz. 1/3</th><th>Indennità</th><th>Totale trasferta</th><th>Rimborso pasto</th><th>Da liquidare</th></tr></thead><tbody>${righe}</tbody>
-  <tfoot><tr><td colspan="6">Totale</td><td>${eu(c.base)}</td><td>${c.rid ? "− " + eu(c.rid) : ""}</td><td>${eu(c.ind)}</td><td>${eu(c.tot)}</td><td>${eu(c.pasto)}</td><td><b>${eu(c.tot + c.pasto)}</b></td></tr></tfoot></table></div>` : `<p class="muted">Nessuna trasferta (giustificativo MIS) nel mese.</p>`}
-  <p class="muted">Importi lordi indicativi: trasferta valida oltre ${E.hm(P.TrasfMinOre ?? E.TRASF_DEF.TrasfMinOre)} ore dall'uscita al rientro timbrati; straordinario pomeridiano = ore da liquidare del mese (saldo positivo meno banca ore); ore intere per la trasferta oraria; la riduzione di 1/3 si applica alla diaria o all'importo orario, non alle indennità. Valori modificabili in Parametri.</p></section>`;
+  const calcolo = (t) => {
+    if (!t.valida) return `<span class="muted">non è trasferta: durata non oltre ${E.hm(P.TrasfMinOre ?? E.TRASF_DEF.TrasfMinOre)} ore</span>`;
+    const parti = [t.tipo === "diaria" ? `diaria ${eu(t.base)}` : `${t.ore} h × ${eu(P.TrasfOraria ?? E.TRASF_DEF.TrasfOraria)}`];
+    if (t.rid) parti.push(`− 1/3 ${eu(t.rid)}`);
+    if (t.indTot) parti.push(`+ indennità ${eu(t.indTot)}`);
+    if (t.pastoEur) parti.push(`+ pasto ${eu(t.pastoEur)}`); else if (t.pasto) parti.push('<span class="muted">+ pasto (importo?)</span>');
+    return parti.join(" ");
+  };
+  const righe = c.trasf.map((t) => `<tr${t.valida ? "" : ' class="muted"'}><td><button class="lnk" data-giorno="${t.d}">${t.d} ${t.gg || ""}</button></td>
+    <td style="text-align:left">${esc(t.dest) || '<span class="muted">—</span>'}${t.km !== null ? ` <span class="muted">· ${t.km} km</span>` : ' <span class="muted">· km?</span>'}</td>
+    <td>${hhmm(t.dalle)}–${hhmm(t.alle)} <span class="muted">(${E.hm(t.min)})</span></td>
+    <td style="text-align:left">${calcolo(t)}</td><td><b>${t.valida ? eu(t.totPasto) : ""}</b></td></tr>`).join("");
+  const dettaglio = c.pasto ? `indennità ${eu(c.tot)} + rimborso pasti ${eu(c.pasto)} · ` : "";
+  return `<section class="sec comp"><h2>Trasferte di ${MESI[m - 1].toLowerCase()}</h2>
+  <p class="compsum"><span><b>${c.n}</b> ${c.n === 1 ? "trasferta" : "trasferte"}${c.n ? ` (${[c.nDiaria ? c.nDiaria + " a diaria" : "", c.nOraria ? c.nOraria + " orari" + (c.nOraria === 1 ? "a" : "e") : ""].filter(Boolean).join(", ")})` : ""}</span>
+  <span>Da liquidare <b>${eu(c.totale)}</b> <span class="muted">${dettaglio}busta paga di ${bustaDi(st.anno, m)}</span></span></p>
+  <div class="scroll"><table class="t"><thead><tr><th>Giorno</th><th style="text-align:left">Destinazione</th><th>Uscita–rientro</th><th style="text-align:left">Calcolo</th><th>Da liquidare</th></tr></thead><tbody>${righe}</tbody>
+  <tfoot><tr><td colspan="4" style="text-align:right">Totale</td><td><b>${eu(c.totale)}</b></td></tr></tfoot></table></div>
+  <p class="muted">Importi lordi indicativi (regole e importi in Parametri). Clicca il giorno per modificare destinazione, km, pasto e indennità.</p></section>`;
+}
+/* straordinario del mese: ore.minuti e ore decimali come in busta paga (una sola riga, nel riquadro del saldo) */
+function strLinea(st, s, m) {
+  if (!(s.str > 0)) return "";
+  return `Straordinario da liquidare <b>${hm(s.str)}</b> · in busta paga di ${bustaDi(st.anno, m)}: <b>${oreDec(s.str)}</b> ore decimali`;
 }
 function monthView(st, Y, m) {
   const mr = Y.months[m - 1], s = mr.sum, mm = st.mesi[m];
@@ -373,6 +386,7 @@ function monthView(st, Y, m) {
     <div class="slab${s.sal < 0 ? " neg" : ""}"><span class="lab">Saldo di ${MESI[m - 1].toLowerCase()} ${st.anno}</span>
       <span class="big" id="kSal">${s.compilato ? sgn(s.sal) : "—"}</span>
       <span class="note" id="kNote">${noteSaldo(s, m)}</span>
+      <span class="ieri" id="kStrL">${strLinea(st, s, m)}</span>
       <span class="ieri" id="kIeri">${saldoIeriHtml(st, mr, m)}</span></div>
     ${oggiCard(st, mr, m)}
     <div class="figs">
@@ -380,10 +394,9 @@ function monthView(st, Y, m) {
       <div><b id="kPre">${hm(s.prest)}</b><span>ore timbrate</span></div>
       <div><b id="kBuo">${s.buoni}</b><span>buoni pasto</span></div>
       <div><b id="kPrev">${s.prev ? hm(s.prev) : "0.00"}</b><span>saldo negativo mese prima</span></div>
-      <div><b id="kStr">${hm(s.str)}</b><span>straordinario</span></div>
       <div><b id="kPnr">${hm(s.prr)}</b><span>PNR da recuperare</span></div>
       <div class="wide"><span>giorni di rientro</span>${rientriPicker("m" + m, mm.rientri)}</div>
-      <div class="wide"><span>ore in banca ore (h:mm)</span><input id="banca" class="tm" inputmode="numeric" placeholder="0:00" value="${mm.banca ? E.tm(mm.banca) : ""}" aria-label="Ore da trasferire in banca ore"></div>
+      <div><span>ore in banca ore (h:mm)</span><input id="banca" class="tm" inputmode="numeric" placeholder="0:00" value="${mm.banca ? E.tm(mm.banca) : ""}" aria-label="Ore da trasferire in banca ore"></div>
     </div>
   </section>
   <ul class="alerts" id="alerts">${alertsOf(st, s, m)}</ul>
@@ -413,8 +426,8 @@ function monthView(st, Y, m) {
 function noteSaldo(s, m) {
   if (!s.compilato) return "Mese non ancora compilato";
   if (s.sal < 0) return `Da recuperare: passa a ${m < 12 ? MESI[m].toLowerCase() : "gennaio"}`;
-  if (s.banca > 0) return `${hm(s.banca)} in banca ore, ${hm(s.str)} da liquidare`;
-  return s.sal > 0 ? "Straordinario da autorizzare o liquidare" : "In pareggio";
+  if (s.banca > 0) return `${hm(s.banca)} in banca ore`;
+  return s.sal > 0 ? "" : "In pareggio";
 }
 function rowClass(r, x) { return [r.dov === 0 ? "off" : "", x.attn ? "attn" : "", x.grave ? "grave" : "", x.today ? "tod" : "", x.futuro ? "fut" : ""].filter(Boolean).join(" "); }
 function dayRow(st, r, x, ex, uso) {
@@ -468,7 +481,7 @@ function refreshMonth() {
   const cb = $("#compBox"); if (cb) cb.innerHTML = bustaQuiHtml(st, Y, m) + compensiHtml(st, mr, m);
   $("#kSal").textContent = s.compilato ? sgn(s.sal) : "—"; $("#kSal").parentElement.classList.toggle("neg", s.sal < 0);
   $("#kNote").textContent = noteSaldo(s, m); $("#kDov").textContent = hm(s.dov); $("#kPre").textContent = hm(s.prest);
-  $("#kBuo").textContent = s.buoni; $("#kPrev").textContent = s.prev ? hm(s.prev) : "0.00"; $("#kStr").textContent = hm(s.str); $("#kPnr").textContent = hm(s.prr);
+  $("#kBuo").textContent = s.buoni; $("#kPrev").textContent = s.prev ? hm(s.prev) : "0.00"; { const kl = $("#kStrL"); if (kl) kl.innerHTML = strLinea(st, s, m); } $("#kPnr").textContent = hm(s.prr);
   const ka = $("#kAttn"); ka.disabled = !nAttn && !soloAttn; ka.innerHTML = `<i class="dot"></i>${nAttn ? `${nAttn} ${nAttn === 1 ? "giorno" : "giorni"} da controllare` : "Nessun giorno da controllare"}`;
   const oc = document.querySelector(".today"); if (oc) { const tmp = document.createElement("div"); tmp.innerHTML = oggiCard(st, mr, m); const nu = tmp.firstElementChild; const inp = oc.querySelector("input"); if (inp && document.activeElement === inp) { $("#kOggi").textContent = nu.querySelector("#kOggi").textContent; $("#kOggiN").textContent = nu.querySelector("#kOggiN").textContent; } else oc.replaceWith(nu); }
   $("#alerts").innerHTML = alertsOf(st, s, m);
@@ -900,13 +913,13 @@ document.addEventListener("click", (ev) => {
 /* ---------------- vista anno ---------------- */
 function yearView(st, Y) { return yearViewBase(st, Y) + compAnnoHtml(st, Y); }
 function compAnnoHtml(st, Y) {
-  const c = Y.months.map((mr) => ({ m: mr.m, c: E.calcCompensi(st, mr, mr.m) })).filter((x) => x.c.n || x.c.strMin);
+  const c = Y.months.map((mr) => ({ m: mr.m, c: E.calcCompensi(st, mr, mr.m) })).filter((x) => x.c.trasf.length);
   if (!c.length) return "";
   const T = (k) => c.reduce((a, x) => a + x.c[k], 0);
-  return `<section class="sec comp"><h2>Trasferte e straordinari nell'anno</h2><div class="scroll"><table class="t"><thead><tr><th>Mese</th><th>In busta paga</th><th>Trasferte</th><th>di cui a diaria</th><th>Importo trasferte</th><th>Rimborso pasti</th><th>Totale trasferte + pasti</th><th>Ore straord. pomeridiano</th><th>In busta paga (ore decimali)</th></tr></thead><tbody>
-  ${c.map((x) => `<tr><td><a href="#${slug(x.m)}">${MESI[x.m - 1]}</a></td><td>${bustaDi(st.anno, x.m)}</td><td>${x.c.n}</td><td>${x.c.nDiaria}</td><td>${eu(x.c.tot)}</td><td>${eu(x.c.pasto)}</td><td><b>${eu(x.c.totale)}</b></td><td>${E.hm(x.c.strMin)}</td><td>${oreDec(x.c.strMin)}</td></tr>`).join("")}</tbody>
-  <tfoot><tr><td>Totale</td><td></td><td>${T("n")}</td><td>${T("nDiaria")}</td><td>${eu(T("tot"))}</td><td>${eu(T("pasto"))}</td><td><b>${eu(T("totale"))}</b></td><td>${E.hm(T("strMin"))}</td><td>${oreDec(T("strMin"))}</td></tr></tfoot></table></div>
-  <p class="muted">Le ore sono scritte in ore.minuti (12.31 = 12 ore e 31 minuti); in busta paga compaiono in ore decimali (12,52). Straordinari e trasferte di un mese sono liquidati nella busta paga di due mesi dopo. Importi lordi indicativi calcolati con i valori in Parametri; fa fede la liquidazione dell'ufficio.</p></section>`;
+  return `<section class="sec comp"><h2>Trasferte nell'anno</h2><div class="scroll"><table class="t"><thead><tr><th>Mese</th><th>In busta paga</th><th>Trasferte</th><th>Indennità</th><th>Rimborso pasti</th><th>Da liquidare</th></tr></thead><tbody>
+  ${c.map((x) => `<tr><td><a href="#${slug(x.m)}">${MESI[x.m - 1]}</a></td><td>${bustaDi(st.anno, x.m)}</td><td>${x.c.n}${x.c.nDiaria ? ` <span class="muted">(${x.c.nDiaria} a diaria)</span>` : ""}</td><td>${eu(x.c.tot)}</td><td>${eu(x.c.pasto)}</td><td><b>${eu(x.c.totale)}</b></td></tr>`).join("")}</tbody>
+  <tfoot><tr><td>Totale</td><td></td><td>${T("n")}</td><td>${eu(T("tot"))}</td><td>${eu(T("pasto"))}</td><td><b>${eu(T("totale"))}</b></td></tr></tfoot></table></div>
+  <p class="muted">Le trasferte di un mese sono liquidate nella busta paga di due mesi dopo. Importi lordi indicativi calcolati con i valori in Parametri; fa fede la liquidazione dell'ufficio.</p></section>`;
 }
 function yearViewBase(st, Y) {
   const rows = Y.months.map((mr) => ({ m: mr.m, s: mr.sum }));
@@ -917,7 +930,7 @@ function yearViewBase(st, Y) {
   const td = (x) => `<td class="${x < 0 ? "neg" : ""}">${x ? hm(x) : ""}</td>`;
   return `<section class="hero">
     <div class="slab${last < 0 ? " neg" : ""}"><span class="lab">Saldo dell'ultimo mese compilato${comp.length ? ` (${MESI[comp[comp.length - 1].m - 1].toLowerCase()})` : ""}</span><span class="big">${comp.length ? sgn(last) : "—"}</span><span class="note">Il saldo negativo passa da solo al mese successivo</span></div>
-    <div class="figs"><div><b>${tot("buoni")}</b><span>buoni pasto nel ${st.anno}</span></div><div><b>${hm(tot("str"))}</b><span>straordinario da liquidare</span></div>
+    <div class="figs"><div><b>${tot("buoni")}</b><span>buoni pasto nel ${st.anno}</span></div><div><b>${hm(tot("str"))}</b><span>straordinario da liquidare (ore.minuti) · in busta paga ${oreDec(tot("str"))} ore decimali</span></div>
     <div><b>${hm(tot("banca"))}</b><span>ore in banca ore</span></div><div><b>${hm(tot("adg"))}</b><span>ore ADG</span></div><div><b>${hm(tot("pnr"))}</b><span>ore PNR</span></div><div><b>${comp.length}</b><span>mesi compilati</span></div></div>
   </section>
   <section class="sec"><h2>Saldo mese per mese</h2><div class="bars">${rows.map((r) => {
