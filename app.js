@@ -263,6 +263,55 @@ function oggiCard(st, mr, m) {
     <span class="sub">Uscita prevista</span><span class="big" id="kOggi">${r.uscitaPrevista !== null ? hhmm(r.uscitaPrevista) : "--:--"}</span>
     <span class="note" id="kOggiN">${r.uscitaPrevista === null ? (i.H === undefined ? "Scrivi l'orario di entrata" : "Oltre l'uscita massima: controlla gli orari") : `Dovuto ${hm(r.dov)}${i.I !== undefined && i.J !== undefined && i.J > i.I && i.I >= st.params.PausaDa ? ` · pausa ${hm(r.pausaShow ?? i.J - i.I)} conteggiata` : r.rie ? ` con pausa di ${E.tm(st.params.PausaMin)}` : ""}${uscito !== undefined && i.H !== undefined && r.sg && i.K !== undefined ? ` · saldo ${sgn(r.sg)}` : ""}`}</span></div>`;
 }
+/* saldo del mese calcolato fino al giorno prima di oggi (solo per il mese in corso) */
+function saldoIeriHtml(st, mr, m) {
+  const t = oggi();
+  if (st.anno !== t.y || m !== t.m) return "";
+  const s = mr.sum, v = mr.days.filter((r) => r.d < t.d).reduce((a, r) => a + (Number(r.ecc) || 0) - (Number(r.deb) || 0), 0) + (Number(s.prev) || 0);
+  const etich = t.d === 1 ? `a fine ${MESI[(m + 10) % 12].toLowerCase()}` : `al ${t.d - 1} ${MESI[m - 1].toLowerCase()}`;
+  return `Saldo ${etich} (giorno precedente): <b>${sgn(v)}</b>`;
+}
+/* ---------- trasferte e straordinari ---------- */
+const eu = (x) => (Number(x) || 0).toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
+const haMIS = (g) => !!g && (g.D === "MIS" || (g.X || []).some((x) => x && x.D === "MIS"));
+function trasfBlocco(st, d, i) {
+  if (!haMIS(i)) return "";
+  const ck = (f, l, v) => `<label class="chk"><input type="checkbox" data-d="${d}" data-f="${f}"${i[f] === true ? " checked" : ""}> ${l} <span class="muted">(${eu(v)})</span></label>`;
+  const P = st.params, T = E.TRASF_DEF, pv = (k) => (P[k] === undefined || P[k] === "" ? T[k] : +P[k]);
+  return `<div class="pblock trasf"><h3>Trasferta (MIS)</h3>
+    <div class="trg"><label>Destinazione<input data-d="${d}" data-f="Tdest" value="${esc(i.Tdest || "")}" placeholder="es. Diga di …"></label>
+    <label>Distanza (km)<input data-d="${d}" data-f="Tkm" inputmode="numeric" value="${i.Tkm ?? ""}" placeholder="km"></label></div>
+    <div class="trg"><label class="chk" style="flex-direction:row;align-items:center;color:var(--ink);font-size:14px"><input type="checkbox" data-d="${d}" data-f="P"${i.P ? " checked" : ""}> Pasto da rimborsare</label>
+    <label>Importo pasto (€)<input data-d="${d}" data-f="Tpasto" inputmode="decimal" value="${i.Tpasto !== undefined ? String(i.Tpasto).replace(".", ",") : ""}" placeholder="es. 12,50"></label></div>
+    <p class="muted" style="margin:6px 0">Oltre ${pv("TrasfKm")} km: diaria ${eu(pv("TrasfDiaria"))}; fino a ${pv("TrasfKm")} km: ${eu(pv("TrasfOraria"))} per ora. La durata va dalla timbratura di uscita per la trasferta alla timbratura di rientro (senza timbrature: dalle/alle del MIS) e deve superare ${E.hm(pv("TrasfMinOre"))} ore. Con il pasto rimborsato l'importo si riduce di 1/3. Spunta le indennità spettanti.</p>
+    ${ck("Tr", "Indennità di rischio", pv("IndRischio"))}${ck("Tc", "Indennità di campagna", pv("IndCampagna"))}${ck("Tg", "Indennità di guida", pv("IndGuida"))}
+    <div id="trRes">${trasfRisultato(st, i)}</div></div>`;
+}
+function trasfRisultato(st, i) {
+  const t = E.trasfertaGiorno(st.params, i);
+  if (!t) return "";
+  if (!t.valida) return `<p class="trno">Durata ${E.hm(t.min)}: non supera ${E.hm(st.params.TrasfMinOre ?? E.TRASF_DEF.TrasfMinOre)} ore, nessuna trasferta.</p>`;
+  return `<div class="trok"><div><span>Durata ${hhmm(t.dalle)}–${hhmm(t.alle)}${t.daTimbr ? " (da timbrature)" : " (dalle/alle MIS)"}</span><b>${E.hm(t.min)}</b></div><div><span>${t.tipo === "diaria" ? "Diaria" : `Oraria: ${t.ore} h × ${eu(st.params.TrasfOraria ?? E.TRASF_DEF.TrasfOraria)}`}</span><b>${eu(t.base)}</b></div>
+    ${t.rid ? `<div><span>Riduzione 1/3 (pasto rimborsato)</span><b>− ${eu(t.rid)}</b></div>` : ""}
+    <div><span>Indennità</span><b>${eu(t.indTot)}</b></div><div><span>Totale trasferta${t.km === null ? " (km non indicati: calcolata come oraria)" : ""}</span><b>${eu(t.tot)}</b></div>
+    ${t.pasto ? `<div><span>Rimborso pasto${t.pastoEur ? "" : " (scrivi l'importo)"}</span><b>${eu(t.pastoEur)}</b></div>` : ""}
+    <div class="tt"><span>Totale da liquidare</span><b>${eu(t.totPasto)}</b></div></div>`;
+}
+function compensiHtml(st, mr, m) {
+  const c = E.calcCompensi(st, mr, m);
+  if (!c.trasf.length && !c.strMin) return "";
+  const P = st.params, sto = P.StraordOrario ?? E.TRASF_DEF.StraordOrario;
+  const righe = c.trasf.map((t) => `<tr${t.valida ? "" : ' class="muted"'}><td><button class="lnk" data-giorno="${t.d}">${t.d} ${t.gg || ""}</button></td><td style="text-align:left">${esc(t.dest)}</td><td>${t.km ?? "—"}</td>
+    <td>${hhmm(t.dalle)}–${hhmm(t.alle)}</td><td>${E.hm(t.min)}</td><td>${t.valida ? (t.tipo === "diaria" ? "Diaria" : "Oraria " + t.ore + " h") : "sotto le 4 ore"}</td>
+    <td>${t.valida ? eu(t.base) : ""}</td><td>${t.rid ? "− " + eu(t.rid) : ""}</td><td>${t.valida ? eu(t.indTot) : ""}</td><td>${t.valida ? eu(t.tot) : ""}</td><td>${t.pastoEur ? eu(t.pastoEur) : t.pasto && t.valida ? '<span class="muted">importo?</span>' : ""}</td><td><b>${t.valida ? eu(t.totPasto) : ""}</b></td></tr>`).join("");
+  return `<section class="sec comp"><h2>Trasferte e straordinari di ${MESI[m - 1].toLowerCase()}</h2>
+  <div class="compk"><div><b>${c.n}</b><span>trasferte (${c.nDiaria} a diaria, ${c.nOraria} orarie)</span></div><div><b>${eu(c.tot)}</b><span>importo trasferte</span></div><div><b>${eu(c.pasto)}</b><span>rimborso pasti (${c.nPasti})</span></div>
+  <div><b>${E.hm(c.strMin)}</b><span>ore di straordinario pomeridiano da liquidare</span></div><div><b>${eu(c.strEur)}</b><span>straordinario pomeridiano lordo a ${(+sto).toLocaleString("it-IT", { maximumFractionDigits: 4 })} €/ora</span></div>
+  <div class="tot"><b>${eu(c.totale)}</b><span>totale del mese (compensi lordi + rimborso pasti)</span></div></div>
+  ${c.trasf.length ? `<div class="scroll"><table class="t"><thead><tr><th>Giorno</th><th>Destinazione</th><th>Km</th><th>Uscita–rientro</th><th>Durata</th><th>Tipo</th><th>Importo</th><th>Riduz. 1/3</th><th>Indennità</th><th>Totale trasferta</th><th>Rimborso pasto</th><th>Da liquidare</th></tr></thead><tbody>${righe}</tbody>
+  <tfoot><tr><td colspan="6">Totale</td><td>${eu(c.base)}</td><td>${c.rid ? "− " + eu(c.rid) : ""}</td><td>${eu(c.ind)}</td><td>${eu(c.tot)}</td><td>${eu(c.pasto)}</td><td><b>${eu(c.tot + c.pasto)}</b></td></tr></tfoot></table></div>` : `<p class="muted">Nessuna trasferta (giustificativo MIS) nel mese.</p>`}
+  <p class="muted">Importi lordi indicativi: trasferta valida oltre ${E.hm(P.TrasfMinOre ?? E.TRASF_DEF.TrasfMinOre)} ore dall'uscita al rientro timbrati; straordinario pomeridiano = ore da liquidare del mese (saldo positivo meno banca ore); ore intere per la trasferta oraria; la riduzione di 1/3 si applica alla diaria o all'importo orario, non alle indennità. Valori modificabili in Parametri.</p></section>`;
+}
 function monthView(st, Y, m) {
   const mr = Y.months[m - 1], s = mr.sum, mm = st.mesi[m];
   const hasExtra = mr.days.some((r) => r.inp && ["L", "M", "N", "O"].some((f) => r.inp[f] !== undefined));
@@ -273,7 +322,8 @@ function monthView(st, Y, m) {
   <section class="hero">
     <div class="slab${s.sal < 0 ? " neg" : ""}"><span class="lab">Saldo di ${MESI[m - 1].toLowerCase()} ${st.anno}</span>
       <span class="big" id="kSal">${s.compilato ? sgn(s.sal) : "—"}</span>
-      <span class="note" id="kNote">${noteSaldo(s, m)}</span></div>
+      <span class="note" id="kNote">${noteSaldo(s, m)}</span>
+      <span class="ieri" id="kIeri">${saldoIeriHtml(st, mr, m)}</span></div>
     ${oggiCard(st, mr, m)}
     <div class="figs">
       <div><b id="kDov">${hm(s.dov)}</b><span>ore dovute</span></div>
@@ -304,9 +354,10 @@ function monthView(st, Y, m) {
     <th class="grp pvh">Uscita<br>prevista</th><th>Saldo</th><th class="anh">Note</th><th class="dk">Dovuto</th><th class="dk">Timbr.</th><th class="dk">Pausa</th><th>Buono<br>pasto</th><th class="dk">Rimb.<br>pasto</th>
   </tr></thead><tbody>${mr.days.map((r, k) => dayRow(st, r, st8[k], ex, uso)).join("")}</tbody></table></div>
   <div class="cardsday${soloAttn ? " solo" : ""}" id="kds">${cardsHtml(st, mr, m, st8)}</div>
-  <p class="legend dockhint">Clicca il numero di un giorno (nella tabella o nel calendario) per aprire il pannello del giorno a destra, con il dettaglio, i giustificativi (anche più di uno nello stesso giorno) e come è calcolato il saldo.</p>
+  <p class="legend dockhint">Clicca il numero di un giorno (nella tabella o nel calendario) per aprire la finestra del giorno, con il dettaglio, i giustificativi (anche più di uno nello stesso giorno) e come è calcolato il saldo.</p>
   <p class="legend">Dovuto ${E.tm(st.params.DovutoMe)} nei giorni di rientro (${esc(mm.rientri)}), ${E.tm(s.dovNR)} negli altri. Orari: scrivi 8:57 oppure 0857. "Cod." vuoto: se c'è un ritardo l'app mette ADG da sola. Per una trasferta (MIS) con pasto rimborsato spunta "Rimb. pasto".</p>
   </div></div>
+  <div id="compBox">${compensiHtml(st, mr, m)}</div>
   ${weeksHtml(s)}`;
 }
 function noteSaldo(s, m) {
@@ -363,6 +414,8 @@ function refreshMonth() {
     const pc = tr.querySelector('input[data-f="P"]'); if (pc) pc.checked = !!ii.P;
     const xb = $("#x" + r.d); if (xb) { const tmp3 = document.createElement("div"); tmp3.innerHTML = xbHtml(r); xb.replaceWith(tmp3.firstElementChild); }
   }
+  const ki = $("#kIeri"); if (ki) ki.innerHTML = saldoIeriHtml(st, mr, m);
+  const cb = $("#compBox"); if (cb) cb.innerHTML = compensiHtml(st, mr, m);
   $("#kSal").textContent = s.compilato ? sgn(s.sal) : "—"; $("#kSal").parentElement.classList.toggle("neg", s.sal < 0);
   $("#kNote").textContent = noteSaldo(s, m); $("#kDov").textContent = hm(s.dov); $("#kPre").textContent = hm(s.prest);
   $("#kBuo").textContent = s.buoni; $("#kPrev").textContent = s.prev ? hm(s.prev) : "0.00"; $("#kStr").textContent = hm(s.str); $("#kPnr").textContent = hm(s.prr);
@@ -379,12 +432,25 @@ document.addEventListener("change", (ev) => {
   const t = ev.target;
   if (t.dataset && t.dataset.d && VIEW.v === "mese") {
     const st = cur(), mm = st.mesi[VIEW.m], d = +t.dataset.d, f = t.dataset.f;
+    const tocCodici = /^(D|F|G|R\d+-\d+|X\d[DFG])$/.test(f);
+    const primaG = mm.giorni[d] ? clone(mm.giorni[d]) : null, residPrima = tocCodici ? residuiMonte(st, [VIEW.m]) : null;
     const g = (mm.giorni[d] = mm.giorni[d] || {}); tocca(mm, d);
+    const bloccaMonte = () => {
+      if (!tocCodici) return false;
+      const msg = superamentoMonte(residPrima, residuiMonte(st, [VIEW.m]));
+      if (!msg) return false;
+      if (primaG) mm.giorni[d] = primaG; else delete mm.giorni[d];
+      markMonth(VIEW.m); refreshMonth(); if (pannello === d) disegnaPannello(true);
+      note("Monte ore esaurito. " + msg, true);
+      const dl = $("#dlg"); if (dl.open) { const w = document.createElement("div"); w.className = "msg err"; w.setAttribute("role", "alert"); w.textContent = "Monte ore esaurito. " + msg; $("#dlgBody").prepend(w); w.scrollIntoView({ block: "nearest" }); }
+      return true;
+    };
     if (f === "D") { if (t.value) g.D = t.value; else delete g.D; }
     else if (/^R\d+-\d+$/.test(f)) {
       const [a, b] = f.slice(1).split("-").map(Number);
       if (!assegnaGiust(g, a, b, t.value)) { t.value = ""; note("Al massimo 3 giustificativi per giorno: togline uno in «Giornata intera o altro orario».", true); return; }
       if (!Object.keys(g).length) delete mm.giorni[d];
+      if (bloccaMonte()) return;
       markMonth(VIEW.m); store.nuovo = false; refreshMonth(); disegnaPannello(true); return;
     }
     else if (/^X\d[DFG]$/.test(f)) {
@@ -395,15 +461,22 @@ document.addEventListener("change", (ev) => {
       delete pannelloX[d];
     }
     else if (f === "P") { if (t.checked) g.P = true; else delete g.P; }
+    else if (f === "Tr" || f === "Tc" || f === "Tg") { if (t.checked) g[f] = true; else delete g[f]; }
+    else if (f === "Tkm") { const v = String(t.value).trim().replace(",", "."); if (v === "") delete g.Tkm; else if (Number.isNaN(+v) || +v < 0) { t.value = g.Tkm ?? ""; note("Distanza non valida: scrivi i km, ad esempio 95.", true); return; } else g.Tkm = Math.round(+v); }
+    else if (f === "Tpasto") { const v = String(t.value).trim().replace("€", "").replace(",", "."); if (v === "") delete g.Tpasto; else if (Number.isNaN(+v) || +v < 0) { t.value = g.Tpasto ?? ""; note("Importo del pasto non valido: scrivi ad esempio 12,50.", true); return; } else { g.Tpasto = Math.round(+v * 100) / 100; if (!g.P) { g.P = true; document.querySelectorAll(`[data-d="${d}"][data-f="P"]`).forEach((el) => (el.checked = true)); } } }
+    else if (f === "Tdest") { const v = t.value.trim(); if (v) g.Tdest = v; else delete g.Tdest; }
     else {
       const v = toMin(t.value);
       if (Number.isNaN(v)) { t.value = hhmm(g[f]); note(`Orario non valido nel giorno ${d}: scrivi ad esempio 8:57 oppure 0857.`, true); return; }
       if (v === null) delete g[f]; else g[f] = v; t.value = hhmm(v);
     }
     if (!Object.keys(g).length) delete mm.giorni[d];
+    if (bloccaMonte()) return;
     document.querySelectorAll(`[data-d="${d}"][data-f="${f}"]`).forEach((el) => { if (el === t) return; if (el.type === "checkbox") el.checked = t.checked; else el.value = t.value; });
     if (inDock() && d === pannello && !$("#dock").contains(t) && /^(D|X)/.test(f)) { markMonth(VIEW.m); store.nuovo = false; refreshMonth(); disegnaPannello(true); return; }
-    markMonth(VIEW.m); store.nuovo = false; refreshMonth(); return;
+    markMonth(VIEW.m); store.nuovo = false; refreshMonth();
+    if (pannello === d && (f === "D" || /^X\dD$/.test(f)) && !!document.querySelector("#dlg .trasf") !== haMIS(g)) disegnaPannello(true);
+    return;
   }
   const box = t.closest && t.closest("[data-rie]");
   if (box) {
@@ -588,7 +661,7 @@ function giustX(st, d, k, x) {
 }
 /* PC (schermo largo): il dettaglio del giorno sta fisso a destra della tabella invece che in una finestra */
 const DOCK = matchMedia("(min-width: 1200px)");
-const inDock = () => DOCK.matches && !!document.getElementById("dockBody");
+const inDock = () => false; /* su PC il giorno si apre nella finestra al centro, come sul telefono */
 function segnaSel() {
   document.querySelectorAll("#days tr.sel, .cal .cd.sel").forEach((e) => e.classList.remove("sel"));
   if (!inDock() || !pannello) return;
@@ -600,28 +673,26 @@ const ripristino = {};
 const CAMPI_T = ["H", "I", "J", "K", "L", "M", "N", "O"];
 function bottoneCanc(d, cls, lungo) {
   const g = (cur().mesi[VIEW.m] || { giorni: {} }).giorni[d] || {}, k = store.current + "-" + VIEW.m + "-" + d;
-  if (ripristino[k] && !CAMPI_T.some((f) => g[f] !== undefined)) return `<button class="btn ${cls} ripr" data-act="gripr">↩ Ripristina${lungo ? " timbrature" : ""}</button>`;
-  return `<button class="btn ${cls}" data-act="gcanc" title="Cancella tutte le timbrature di questo giorno">🗑 Cancella${lungo ? " timbrature" : ""}</button>`;
+  if (ripristino[k] && !Object.keys(g).some((f) => f !== "mod")) return `<button class="btn ${cls} ripr" data-act="gripr" title="Rimette timbrature e giustificativi cancellati">↩ Ripristina giorno</button>`;
+  return `<button class="btn ${cls}" data-act="gcanc" title="Cancella timbrature e giustificativi di questo giorno">🗑 Cancella ${lungo ? "timbrature e giustificativi" : "giorno"}</button>`;
 }
 function ripristinaTimbrature(d) {
   const st = cur(), m = VIEW.m, k = store.current + "-" + m + "-" + d, prima = ripristino[k];
   if (!prima) return;
-  const mm = st.mesi[m], g = mm.giorni[d] || (mm.giorni[d] = {});
-  CAMPI_T.forEach((f) => { if (prima[f] !== undefined) g[f] = prima[f]; });
+  const mm = st.mesi[m];
+  mm.giorni[d] = Object.assign(mm.giorni[d] || {}, clone(prima));
   delete ripristino[k]; tocca(mm, d); markMonth(m);
-  refreshMonth(); disegnaPannello(true); note("Timbrature ripristinate.");
+  refreshMonth(); disegnaPannello(true); note("Giorno ripristinato.");
 }
 function cancellaTimbrature(d) {
   const st = cur(), m = VIEW.m, mm = st.mesi[m], g = mm && mm.giorni[d];
-  const campi = ["H", "I", "J", "K", "L", "M", "N", "O"];
-  if (!d || !g || !campi.some((f) => g[f] !== undefined)) { note("Nessuna timbratura da cancellare in questo giorno."); return; }
+  if (!d || !g || !Object.keys(g).length) { note("In questo giorno non c'è niente da cancellare."); return; }
   const prima = clone(g);
   ripristino[store.current + "-" + m + "-" + d] = prima;
-  campi.forEach((f) => delete g[f]);
-  if (!Object.keys(g).length) delete mm.giorni[d];
+  delete mm.giorni[d]; delete pannelloX[d];
   tocca(mm, d); markMonth(m); store.nuovo = false;
   refreshMonth(); disegnaPannello(true);
-  note(`Timbrature del ${d} ${MESI[m - 1].toLowerCase()} cancellate.`, false, [["Annulla", () => { if (VIEW.m === m) ripristinaTimbrature(d); }]]);
+  note(`Timbrature e giustificativi del ${d} ${MESI[m - 1].toLowerCase()} cancellati.`, false, [["Annulla", () => { if (VIEW.m === m) ripristinaTimbrature(d); }]]);
 }
 function chiudiDock() {
   pannello = 0; const g = document.querySelector(".mgrid"); if (g) g.classList.remove("aperto");
@@ -644,12 +715,12 @@ function disegnaPannello(tutto) {
   if (tutto) {
     const t = (f, l) => `<label class="pf"><span>${l}</span><input class="tm${i[f] !== undefined ? " v" : ""}" inputmode="numeric" maxlength="5" placeholder="--:--" data-d="${d}" data-f="${f}" value="${hhmm(i[f])}" aria-label="${l} giorno ${d}"></label>`;
     if (dock) document.querySelector(".mgrid").classList.add("aperto");
-    body.innerHTML = `${dock ? '<button class="btn dclose" data-act="dchiudi" aria-label="Chiudi il dettaglio del giorno">✕ Chiudi</button>' : ""}<div class="ph"><button class="btn nav" data-act="gprev" aria-label="Giorno precedente" ${d === 1 ? "disabled" : ""}>‹</button>
+    body.innerHTML = `${dock ? `<div class="dtop">${bottoneCanc(d, "canct")}<button class="btn dclose" data-act="dchiudi" aria-label="Chiudi il dettaglio del giorno">✕ Chiudi</button></div>` : ""}<div class="ph"><button class="btn nav" data-act="gprev" aria-label="Giorno precedente" ${d === 1 ? "disabled" : ""}>‹</button>
       <h2>${["Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato", "Domenica"][r.gg - 1]} ${d} ${MESI[m - 1].toLowerCase()} ${st.anno}</h2>
       <button class="btn nav" data-act="gnext" aria-label="Giorno successivo" ${d === nd ? "disabled" : ""}>›</button></div>
       <p class="muted">${r.dov ? `Dovuto ${hm(r.dov)}${r.rie ? " · giorno di rientro" : ""}` : "Giornata non lavorativa"}${r.fest ? ` · ${esc(r.fest)}` : ""}</p>
       ${x.today && r.dov && !r.giust ? timbraBtn(i) : ""}
-      <div class="pgrid2"><div class="pblock"><h3 class="pth">Timbrature ${bottoneCanc(d, "canct")}</h3><div class="pts">${t("H", "Entrata 1")}${t("I", "Uscita 1")}${t("J", "Entrata 2")}${t("K", "Uscita 2")}${t("L", "Entrata 3")}${t("M", "Uscita 3")}${t("N", "Entrata 4")}${t("O", "Uscita 4")}</div></div>
+      <div class="pgrid2"><div class="pblock"><h3>Timbrature</h3><div class="pts">${t("H", "Entrata 1")}${t("I", "Uscita 1")}${t("J", "Entrata 2")}${t("K", "Uscita 2")}${t("L", "Entrata 3")}${t("M", "Uscita 3")}${t("N", "Entrata 4")}${t("O", "Uscita 4")}</div></div>
       <div class="pblock"><h3>Giustificativi</h3>
       <div id="gauto">${giustAuto(st, r)}</div>
       <details class="gman"${manualeAperto(st, r) ? " open" : ""}><summary>Giornata intera o altro orario</summary>
@@ -658,6 +729,7 @@ function disegnaPannello(tutto) {
       ${(() => { const righe = (i.X || []).concat(pannelloX[d] && (i.X || []).length < 2 ? [{}] : []); return righe.map((x, k) => giustX(st, d, k, x)).join("") + (righe.length < 2 ? `<button class="lnk" data-act="xadd">+ Aggiungi giustificativo</button>` : ""); })()}
       </details>
       <label class="chk"><input type="checkbox" data-d="${d}" data-f="P"${i.P ? " checked" : ""}> Pasto rimborsato (trasferta)</label></div></div>
+      ${trasfBlocco(st, d, i)}
       <div id="pnRes"></div>`;
     if (!dock) $("#dlgFoot").innerHTML = `${bottoneCanc(d, "canc", true)}<button class="btn pri" data-act="gchiudi">Fatto</button>`;
   }
@@ -684,6 +756,7 @@ function disegnaPannello(tutto) {
     spieg.push(riga("Saldo del giorno", `<b>${sgn(r.sg)}</b>`, "tot " + (r.sg < 0 ? "neg" : "pos")));
   }
   const sapHtml = sap ? `<div class="sapc ${sap[0] + sap[1] === r.sg ? "ok" : "ko"}"><b>SAP:</b> mattina ${sgn(sap[0])} · pomeriggio ${sgn(sap[1])} · totale ${sgn(sap[0] + sap[1])} — ${sap[0] + sap[1] === r.sg ? "uguale al calcolo" : `differenza ${sgn(r.sg - sap[0] - sap[1])}`}</div>` : "";
+  const trr = $("#trRes"); if (trr) trr.innerHTML = trasfRisultato(st, i);
   $("#pnRes").innerHTML = `<div class="pres"><div><span>Uscita prevista</span><b class="pvb">${r.uscitaPrevista !== null ? hhmm(r.uscitaPrevista) : "—"}</b></div>
     <div><span>Saldo</span><b class="${r.sg < 0 ? "neg" : ""}">${r.sg ? sgn(r.sg) : "0.00"}</b></div><div><span>Buono pasto</span><b>${r.buono ? "Sì" : "No"}</b></div></div>
     ${x.note.length ? `<div class="pnote${x.attn ? " attn" : ""}">${noteHtml(x)}</div>` : ""}${sapHtml}
@@ -694,6 +767,27 @@ function disegnaPannello(tutto) {
 }
 
 /* ---------- codice su più giorni (ferie ecc.) ---------- */
+/* ---------- controllo del monte ore: il giustificativo non può superare le ore/giorni a disposizione ---------- */
+function residuiMonte(st, mesiHGG) {
+  const Y = E.calcYear(st), MO = E.calcMonte(st, Y, 12), out = {};
+  for (const r of Object.values(MO)) {
+    if (r.H === null || r.H === undefined || r.cod === "HGG" || r.cod === "FER" || r.cod === "FAP") continue;
+    out[r.cod] = { L: r.L, uni: r.uni, des: r.des };
+  }
+  if (MO.FER && MO.FAP) out["FER"] = out["FAP"] = { L: Math.round((MO.FER.L + MO.FAP.L) * 100) / 100, uni: "giorni", des: "Ferie (anno corrente e precedenti)" };
+  for (const m of mesiHGG || []) { const h = E.calcMonte(st, Y, m).HGG; if (h) out["HGG@" + m] = { L: h.L, uni: "giorni", des: `Permesso L. 104/92 di ${MESI[m - 1].toLowerCase()}` }; }
+  return out;
+}
+function superamentoMonte(prima, dopo) {
+  for (const [k, v] of Object.entries(dopo)) {
+    const p = prima[k]; if (!p) continue;
+    if (v.L < -0.004 && v.L < p.L - 0.004) {
+      const cod = k.split("@")[0], disp = Math.max(0, p.L);
+      return `${cod}: ${v.des.toLowerCase()} — a disposizione ${dec(disp)} ${v.uni === "ore" ? "ore" : "giorni"}, con questo inserimento si arriverebbe a ${dec(v.L)}. Giustificativo non inserito.`;
+    }
+  }
+  return "";
+}
 async function codicePiuGiorni() {
   const st = cur(), m = VIEW.v === "mese" ? VIEW.m : oggi().m, a = st.anno;
   const iso = (mm, d) => `${a}-${String(mm).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
@@ -714,6 +808,8 @@ async function codicePiuGiorni() {
     if (!sost && Object.keys(g).length) { saltati++; continue; }
     st.mesi[mm].giorni[d] = { D: cod }; tocca(st.mesi[mm], d); mesi.add(mm); n++;
   }
+  const msgMonte = superamentoMonte(residuiMonte(prima, [...mesi]), residuiMonte(st, [...mesi]));
+  if (msgMonte) { Object.assign(st, prima); for (const mm of mesi) markMonth(mm); render(VIEW.v, VIEW.m); note("Monte ore superato. " + msgMonte, true); return; }
   for (const mm of mesi) markMonth(mm);
   render(VIEW.v, VIEW.m);
   conAnnulla(`${cod} inserito in ${n} ${n === 1 ? "giorno lavorativo" : "giorni lavorativi"}${saltati ? `; ${saltati} ${saltati === 1 ? "giorno saltato perché aveva" : "giorni saltati perché avevano"} già dati` : ""}.`, a, prima, [...mesi]);
@@ -741,7 +837,17 @@ document.addEventListener("click", (ev) => {
 });
 
 /* ---------------- vista anno ---------------- */
-function yearView(st, Y) {
+function yearView(st, Y) { return yearViewBase(st, Y) + compAnnoHtml(st, Y); }
+function compAnnoHtml(st, Y) {
+  const c = Y.months.map((mr) => ({ m: mr.m, c: E.calcCompensi(st, mr, mr.m) })).filter((x) => x.c.n || x.c.strMin);
+  if (!c.length) return "";
+  const T = (k) => c.reduce((a, x) => a + x.c[k], 0);
+  return `<section class="sec comp"><h2>Trasferte e straordinari nell'anno</h2><div class="scroll"><table class="t"><thead><tr><th>Mese</th><th>Trasferte</th><th>di cui a diaria</th><th>Importo trasferte</th><th>Rimborso pasti</th><th>Ore straord. pomeridiano</th><th>Straordinario lordo</th><th>Totale (con rimborsi)</th></tr></thead><tbody>
+  ${c.map((x) => `<tr><td><a href="#${slug(x.m)}">${MESI[x.m - 1]}</a></td><td>${x.c.n}</td><td>${x.c.nDiaria}</td><td>${eu(x.c.tot)}</td><td>${eu(x.c.pasto)}</td><td>${E.hm(x.c.strMin)}</td><td>${eu(x.c.strEur)}</td><td><b>${eu(x.c.totale)}</b></td></tr>`).join("")}</tbody>
+  <tfoot><tr><td>Totale</td><td>${T("n")}</td><td>${T("nDiaria")}</td><td>${eu(T("tot"))}</td><td>${eu(T("pasto"))}</td><td>${E.hm(T("strMin"))}</td><td>${eu(T("strEur"))}</td><td><b>${eu(T("totale"))}</b></td></tr></tfoot></table></div>
+  <p class="muted">Importi lordi indicativi calcolati con i valori in Parametri; fa fede la liquidazione dell'ufficio.</p></section>`;
+}
+function yearViewBase(st, Y) {
   const rows = Y.months.map((mr) => ({ m: mr.m, s: mr.sum }));
   const comp = rows.filter((r) => r.s.compilato);
   const tot = (k) => comp.reduce((a, r) => a + r.s[k], 0);
@@ -776,13 +882,15 @@ function monteView(st, Y) {
   const card = (c, t) => {
     const r = MO[c]; if (!r) return "";
     const ore = r.uni === "ore", pct = r.H ? Math.min(100, Math.max(0, (r.K / r.H) * 100)) : 0;
-    return `<div class="card${c === "FER" || c === "FAP" ? " key" : ""}"><h3>${esc(t)}</h3><div class="v">${r.L === null ? "—" : dec(r.L)} <small style="font-size:15px;font-weight:600">${ore ? "ore residue" : "giorni residui"}</small></div>
+    const fin = r.L !== null && ((r.H > 0 && r.L <= 0.004) || r.L < -0.004);
+    return `<div class="card${c === "FER" || c === "FAP" ? " key" : ""}${fin ? " esaurito" : ""}"><h3>${esc(t)}</h3><div class="v">${r.L === null ? "—" : dec(r.L)} <small style="font-size:15px;font-weight:600">${ore ? "ore residue" : "giorni residui"}</small></div>
       <div class="bar"><i style="width:${pct}%"></i></div><div class="ft"><span>${dec(r.K)} ${ore ? "utilizzate" : "utilizzati"}</span><span>${dec(r.H)} ${c === "BOR" ? "accantonate" : ore ? "maturate" : "maturati"}</span></div></div>`;
   };
   const rows = Object.values(MO).map((r) => {
     const sp = r.cod === "PNR" || r.cod === "BOR" || r.cod === "HGG";
     const inp = (k, v) => `<input data-mo="${r.cod}.${k}" inputmode="decimal" value="${v ?? ""}" aria-label="${k} ${r.cod}">`;
-    return `<tr><td><b>${esc(r.cod)}</b> <span class="muted">${esc(r.des)}</span></td><td>${r.cod === "PNR" || r.cod === "BOR" ? dec(r.H) : inp("H", st.monte[r.cod]?.H)}</td><td>${sp ? "" : inp("I", st.monte[r.cod]?.I || "")}</td><td>${dec(r.J)}</td><td>${dec(r.K)}</td><td><b>${dec(r.L)}</b></td><td>${r.cod === "PNR" || r.cod === "HGG" ? "" : inp("S", st.monte[r.cod]?.S)}</td><td class="muted">${esc(r.uni)}</td></tr>`;
+    const fin = r.L !== null && r.L !== undefined && ((r.H > 0 && r.L <= 0.004) || r.L < -0.004);
+    return `<tr${fin ? ' class="esaurito"' : ""}><td><b>${esc(r.cod)}</b> <span class="muted">${esc(r.des)}</span></td><td>${r.cod === "PNR" || r.cod === "BOR" ? dec(r.H) : inp("H", st.monte[r.cod]?.H)}</td><td>${sp ? "" : inp("I", st.monte[r.cod]?.I || "")}</td><td>${dec(r.J)}</td><td>${dec(r.K)}</td><td><b>${dec(r.L)}</b></td><td>${r.cod === "PNR" || r.cod === "HGG" ? "" : inp("S", st.monte[r.cod]?.S)}</td><td class="muted">${esc(r.uni)}</td></tr>`;
   }).join("");
   return `<section class="sec"><div style="display:flex;flex-wrap:wrap;gap:12px;align-items:end;justify-content:space-between"><h2 style="margin:0">Il mio monte ore – fine ${MESI[MM - 1].toLowerCase()} ${st.anno}</h2>
     <label class="muted">Situazione a fine mese <select id="monteMese" class="btn">${MESI.map((n, i) => `<option value="${i + 1}"${i + 1 === MM ? " selected" : ""}>${n}</option>`).join("")}</select></label></div>
@@ -799,7 +907,11 @@ const PT = [["DovutoStd", "Orario nei giorni senza rientro (con 1 rientro)", "ti
   ["SogliaPNR7", "Uscita con PNR più lunga di questi minuti: nessun taglio oltre le 7 ore", "num"], ["LimiteNoPausa", "Senza pausa: accreditato fino alle", "time"], ["SogliaTaglio", "…se l'uscita è dopo le", "time"], ["UscitaMax", "Uscita massima accreditata", "time"], ["PausaValida", "Interruzione minima considerata pausa", "time"],
   ["PausaArrotonda", "Arrotonda a 0:30 le pause iniziate entro le", "time"], ["RientroBuono", "Buono pasto con rientro dalle", "time"], ["ExtraBuono", "Buono pasto: ore oltre il dovuto", "time"],
   ["SaldoIniziale", "Saldo negativo da dicembre precedente (minuti)", "num"], ["BancaIniziale", "Banca ore a inizio anno (ore decimali)", "num"], ["MeseLimiteAP", "Ferie AP: si consumano per prime fino al mese", "num"], ["OreGiornoFerie", "Ore di una giornata di ferie (FEO → giorni)", "num"],
-  ["GiorniPomNoPausa", "Giorni senza pausa con ore dopo le 15 valide (es. Ve)", "text"]];
+  ["GiorniPomNoPausa", "Giorni senza pausa con ore dopo le 15 valide (es. Ve)", "text"],
+  ["TrasfKm", "Trasferte: oltre questi km si paga la diaria", "num"], ["TrasfDiaria", "Diaria trasferta (€)", "num"], ["TrasfOraria", "Trasferta oraria: € per ora", "num"],
+  ["TrasfMinOre", "Durata minima della trasferta (deve superarla)", "time"], ["TrasfOreIntere", "Trasferta oraria a ore intere (1 sì, 0 a minuti)", "num"], ["TrasfRidPasto", "Riduzione con pasto rimborsato (0,3333 = 1/3)", "num"],
+  ["IndRischio", "Indennità di rischio per trasferta (€)", "num"], ["IndCampagna", "Indennità di campagna per trasferta (€)", "num"], ["IndGuida", "Indennità di guida per trasferta (€)", "num"],
+  ["StraordOrario", "Straordinario: valore orario lordo (€, D3 = 23,6429)", "num"]];
 function paramView(st) {
   const P = st.params;
   const drv = window.Drive ? `<section class="sec"><h2>Sincronizzazione con Google Drive</h2>
@@ -807,7 +919,7 @@ function paramView(st) {
   <div class="pgrid"><label>ID client Google (termina con .apps.googleusercontent.com)<input id="driveId" value="${esc(Drive.clientId())}" ${window.CARTELLINO_CONFIG && window.CARTELLINO_CONFIG.googleClientId ? "readonly" : ""} placeholder="123456-abc.apps.googleusercontent.com" style="grid-column:1/-1"></label></div>
   <p style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px">${Drive.attivo() ? `<button class="btn pri" data-act="drive">Sincronizza ora</button><button class="btn" data-act="drivestop">Scollega</button>` : `<button class="btn pri" data-act="drive">Collega Google Drive</button>`}<span class="muted" id="driveStato">${esc(Drive.stato())}</span></p></section>` : "";
   return drv + `<section class="sec"><h2>Regole di calcolo</h2><p class="muted">Le stesse del file Excel, già allineate ai cartellini SAP. Cambiale solo se cambiano le regole dell'ente.</p>
-  <div class="pgrid">${PT.map(([k, l, t]) => `<label>${esc(l)}<input data-p="${k}" data-t="${t}" ${t === "time" ? `class="tm" inputmode="numeric" value="${hhmm(P[k])}"` : `${t === "num" ? 'inputmode="decimal"' : ""} value="${esc(P[k] ?? "")}"`}></label>`).join("")}</div></section>
+  <div class="pgrid">${PT.map(([k, l, t]) => `<label>${esc(l)}<input data-p="${k}" data-t="${t}" ${t === "time" ? `class="tm" inputmode="numeric" value="${hhmm(P[k] ?? E.TRASF_DEF[k])}"` : `${t === "num" ? 'inputmode="decimal"' : ""} value="${esc(P[k] ?? E.TRASF_DEF[k] ?? "")}"`}></label>`).join("")}</div></section>
   <section class="sec"><h2>Festività</h2><p class="muted">Pasquetta si calcola da sola. Aggiungi le festività locali che ti riguardano.</p><div class="scroll"><table class="t"><thead><tr><th>Festività</th><th>Mese</th><th>Giorno</th></tr></thead><tbody>
   ${[...st.fest, { nome: "", m: "", d: "" }].map((f, i) => `<tr><td><input style="text-align:left" data-fe="${i}.nome" value="${esc(f.nome)}" aria-label="Nome festività"></td><td><input data-fe="${i}.m" inputmode="numeric" value="${esc(f.m)}" aria-label="Mese"></td><td><input data-fe="${i}.d" inputmode="numeric" value="${esc(f.d)}" aria-label="Giorno"></td></tr>`).join("")}</tbody></table></div></section>
   <section class="sec"><h2>Codici giustificativo</h2><p class="muted">Tipo: G giornata intera · GO giornata o ore · O a ore (dalle/alle) · P permesso da recuperare · A da giustificare · B pausa breve.</p><div class="scroll"><table class="t"><thead><tr><th>Codice</th><th>Descrizione</th><th>Tipo</th><th>Unità</th></tr></thead><tbody>

@@ -313,6 +313,52 @@
     return out;
   }
 
-  const api = { calcDay, calcMonth, calcYear, calcMonte, hm, hhmm, tm, MESI, GG, daysInMonth, weekday, festivita, dovutoNoRientro, nRientri, easter };
+  /* ---------- trasferte (giustificativo MIS) e straordinario in euro ---------- */
+  const TRASF_DEF = { TrasfKm: 80, TrasfDiaria: 38.81, TrasfOraria: 1.24, TrasfMinOre: 240, TrasfRidPasto: 1 / 3, TrasfOreIntere: 1,
+    IndRischio: 2.82, IndCampagna: 3.76, IndGuida: 3.76, StraordOrario: 23.6429 };
+  const tp = (P, k) => (P[k] === undefined || P[k] === null || P[k] === "" ? TRASF_DEF[k] : +P[k]);
+  const eur = (x) => Math.round(x * 100) / 100;
+  function trasfertaGiorno(P, g) {
+    if (!g) return null;
+    const mis = [g.D === "MIS" && g.F !== undefined && g.G !== undefined ? { F: g.F, G: g.G } : null,
+      ...(g.X || []).filter((x) => x && x.D === "MIS" && x.F !== undefined && x.G !== undefined)].filter(Boolean);
+    if (!mis.length) return null;
+    /* durata: dalla timbratura di uscita per la trasferta alla timbratura di rientro (se mancano, dalle/alle del MIS) */
+    const uscite = ["I", "K", "M", "O"].map((f) => g[f]).filter((v) => v !== undefined);
+    const entrate = ["H", "J", "L", "N"].map((f) => g[f]).filter((v) => v !== undefined);
+    const ivl = mis.map((x) => {
+      const u = uscite.filter((v) => v <= x.F + 1 && !entrate.some((e) => e > v && e <= x.F)).sort((a, b) => b - a)[0];
+      const e = entrate.filter((v) => v >= x.G - 1 && !uscite.some((w) => w >= x.G && w < v)).sort((a, b) => a - b)[0];
+      return { F: u !== undefined ? u : x.F, G: e !== undefined ? e : x.G, uT: u !== undefined, eT: e !== undefined };
+    });
+    const min = ivl.reduce((a, x) => a + max(0, x.G - x.F), 0);
+    const km = g.Tkm === undefined || g.Tkm === "" ? null : +g.Tkm;
+    const t = { alle: Math.max(...mis.map((x) => x.G)), min, km, dest: g.Tdest || "",
+      pasto: !!g.P, valida: min > tp(P, "TrasfMinOre"), tipo: km !== null && km > tp(P, "TrasfKm") ? "diaria" : "oraria",
+      ind: { rischio: g.Tr === true, campagna: g.Tc === true, guida: g.Tg === true } };
+    t.dalle = Math.min(...ivl.map((x) => x.F)); t.alle = Math.max(...ivl.map((x) => x.G));
+    t.daTimbr = ivl.some((x) => x.uT || x.eT);
+    t.pastoEur = t.pasto ? eur(+String(g.Tpasto ?? 0).replace(",", ".") || 0) : 0;
+    t.ore = tp(P, "TrasfOreIntere") ? Math.floor(min / 60) : min / 60;
+    if (!t.valida) { t.base = 0; t.rid = 0; t.indTot = 0; t.tot = 0; t.pastoEur = 0; t.totPasto = 0; return t; }
+    t.base = t.tipo === "diaria" ? tp(P, "TrasfDiaria") : eur(t.ore * tp(P, "TrasfOraria"));
+    t.rid = t.pasto ? eur(t.base * tp(P, "TrasfRidPasto")) : 0;
+    t.indTot = eur((t.ind.rischio ? tp(P, "IndRischio") : 0) + (t.ind.campagna ? tp(P, "IndCampagna") : 0) + (t.ind.guida ? tp(P, "IndGuida") : 0));
+    t.tot = eur(t.base - t.rid + t.indTot);
+    t.totPasto = eur(t.tot + t.pastoEur);
+    return t;
+  }
+  function calcCompensi(st, mr, m) {
+    const P = st.params, giorni = ((st.mesi[m] || {}).giorni) || {};
+    const trasf = [];
+    for (const r of mr.days) { const t = trasfertaGiorno(P, giorni[r.d]); if (t) trasf.push(Object.assign({ d: r.d, gg: r.ggNome }, t)); }
+    const ok = trasf.filter((t) => t.valida);
+    const S = (k) => eur(ok.reduce((a, t) => a + t[k], 0));
+    const strMin = max(0, mr.sum.str || 0), strEur = eur(strMin / 60 * tp(P, "StraordOrario"));
+    return { trasf, n: ok.length, nDiaria: ok.filter((t) => t.tipo === "diaria").length, nOraria: ok.filter((t) => t.tipo === "oraria").length,
+      base: S("base"), rid: S("rid"), ind: S("indTot"), tot: S("tot"), pasto: S("pastoEur"), nPasti: ok.filter((t) => t.pastoEur > 0).length, strMin, strEur, totale: eur(S("tot") + S("pastoEur") + strEur) };
+  }
+
+  const api = { calcCompensi, trasfertaGiorno, TRASF_DEF, calcDay, calcMonth, calcYear, calcMonte, hm, hhmm, tm, MESI, GG, daysInMonth, weekday, festivita, dovutoNoRientro, nRientri, easter };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Engine = api;
 })(typeof window !== "undefined" ? window : globalThis);

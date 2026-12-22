@@ -264,7 +264,20 @@ dialog.giorno{max-width:min(820px,96vw)}
 .canct{font-size:12px;padding:4px 10px;color:var(--red);font-weight:700}
 #dlgFoot .canc{color:var(--red);margin-right:auto}
 .btn.ripr{color:var(--pri)}
-.dclose{float:right;margin:-2px 0 6px 8px;font-size:13px;padding:6px 10px}
+.slab .ieri{display:block;margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,.25);font-size:14px;opacity:.95}.slab .ieri:empty{display:none}.slab .ieri b{font-size:18px;font-variant-numeric:tabular-nums}
+.trasf{border-left:4px solid var(--pri)}
+.trg{display:grid;grid-template-columns:1fr 110px;gap:10px}.trg label{display:flex;flex-direction:column;font-size:13px;color:var(--soft);gap:4px}
+.trg input{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surf);color:var(--ink)}
+.trok{margin-top:8px;border-top:1px solid var(--line);padding-top:6px}.trok>div{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:14px}
+.trok .tt{border-top:1px solid var(--line);margin-top:4px;padding-top:6px;font-size:15px}.trok .tt b{color:var(--pri);font-size:18px}
+.trno{margin:8px 0 0;color:var(--warn,#9a6b00);font-weight:600;font-size:14px}
+.compk{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:6px 0 14px}
+.compk>div{background:var(--surf2,var(--surf));border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+.compk b{font-size:20px;font-variant-numeric:tabular-nums}.compk span{font-size:13px;color:var(--soft)}.compk .tot{background:var(--slab);border-color:var(--slab)}.compk .tot b,.compk .tot span{color:#fff}
+.comp tr.muted td{color:var(--soft)}
+.card.esaurito{border-color:var(--red);background:color-mix(in srgb,var(--red) 9%,var(--surf))}.card.esaurito .v,.card.esaurito h3{color:var(--red)}.card.esaurito .bar i{background:var(--red)}
+tr.esaurito td{color:var(--red);background:color-mix(in srgb,var(--red) 7%,transparent)}tr.esaurito td b{color:var(--red)}
+.dtop{display:flex;justify-content:flex-end;gap:8px;margin:-2px 0 8px}.dclose{font-size:13px;padding:6px 10px}
 .chk{display:flex;gap:8px;align-items:center;font-size:14px;margin-top:8px}
 .chk input{width:20px;height:20px}
 .pres{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
