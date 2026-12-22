@@ -314,7 +314,7 @@
   }
 
   /* ---------- trasferte (giustificativo MIS) e straordinario in euro ---------- */
-  const TRASF_DEF = { TrasfKm: 80, TrasfDiaria: 38.81, TrasfOraria: 1.24, TrasfMinOre: 240, TrasfRidPasto: 1 / 3, TrasfOreIntere: 1,
+  const TRASF_DEF = { TrasfKm: 80, TrasfDiaria: 42.04, TrasfOraria: 1.24, TrasfMinOre: 240, TrasfRidPasto: 1 / 3, TrasfOreIntere: 1,
     IndRischio: 2.82, IndCampagna: 3.76, IndGuida: 3.76, StraordOrario: 23.6429, SedePartenza: "ENAS, Via Mameli 88, 09123 Cagliari" };
   const tp = (P, k) => (P[k] === undefined || P[k] === null || P[k] === "" ? TRASF_DEF[k] : +P[k]);
   const eur = (x) => Math.round(x * 100) / 100;
@@ -356,7 +356,7 @@
     const S = (k) => eur(ok.reduce((a, t) => a + t[k], 0));
     const strMin = max(0, mr.sum.str || 0), strEur = eur(strMin / 60 * tp(P, "StraordOrario"));
     return { trasf, n: ok.length, nDiaria: ok.filter((t) => t.tipo === "diaria").length, nOraria: ok.filter((t) => t.tipo === "oraria").length,
-      base: S("base"), rid: S("rid"), ind: S("indTot"), tot: S("tot"), pasto: S("pastoEur"), nPasti: ok.filter((t) => t.pastoEur > 0).length, strMin, strEur, totale: eur(S("tot") + S("pastoEur") + strEur) };
+      base: S("base"), rid: S("rid"), ind: S("indTot"), tot: S("tot"), pasto: S("pastoEur"), nPasti: ok.filter((t) => t.pastoEur > 0).length, strMin, strEur, totale: eur(S("tot") + S("pastoEur")) };
   }
 
   const api = { calcCompensi, trasfertaGiorno, TRASF_DEF, calcDay, calcMonth, calcYear, calcMonte, hm, hhmm, tm, MESI, GG, daysInMonth, weekday, festivita, dovutoNoRientro, nRientri, easter };
