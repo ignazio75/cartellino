@@ -315,7 +315,7 @@
 
   /* ---------- trasferte (giustificativo MIS) e straordinario in euro ---------- */
   const TRASF_DEF = { TrasfKm: 80, TrasfDiaria: 38.81, TrasfOraria: 1.24, TrasfMinOre: 240, TrasfRidPasto: 1 / 3, TrasfOreIntere: 1,
-    IndRischio: 2.82, IndCampagna: 3.76, IndGuida: 3.76, StraordOrario: 23.6429 };
+    IndRischio: 2.82, IndCampagna: 3.76, IndGuida: 3.76, StraordOrario: 23.6429, SedePartenza: "ENAS, Via Mameli 88, 09123 Cagliari" };
   const tp = (P, k) => (P[k] === undefined || P[k] === null || P[k] === "" ? TRASF_DEF[k] : +P[k]);
   const eur = (x) => Math.round(x * 100) / 100;
   function trasfertaGiorno(P, g) {

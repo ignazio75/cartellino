@@ -279,13 +279,28 @@ function trasfBlocco(st, d, i) {
   const ck = (f, l, v) => `<label class="chk"><input type="checkbox" data-d="${d}" data-f="${f}"${i[f] === true ? " checked" : ""}> ${l} <span class="muted">(${eu(v)})</span></label>`;
   const P = st.params, T = E.TRASF_DEF, pv = (k) => (P[k] === undefined || P[k] === "" ? T[k] : +P[k]);
   return `<div class="pblock trasf"><h3>Trasferta (MIS)</h3>
-    <div class="trg"><label>Destinazione<input data-d="${d}" data-f="Tdest" value="${esc(i.Tdest || "")}" placeholder="es. Diga di …"></label>
+    <div class="trg"><label>Destinazione (opere SIMR in elenco o testo libero)<input data-d="${d}" data-f="Tdest" list="simrList" value="${esc(i.Tdest || "")}" placeholder="scrivi «diga», «traversa», «sollevamento»…"></label>
     <label>Distanza (km)<input data-d="${d}" data-f="Tkm" inputmode="numeric" value="${i.Tkm ?? ""}" placeholder="km"></label></div>
+    <p style="margin:6px 0 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn" data-act="calckm" title="Calcola i km stradali dalla sede alla destinazione">📍 Calcola km (strada più breve)</button><span class="muted" id="kmInfo">${i.TkmInfo ? esc(i.TkmInfo) : ""}</span></p>
     <div class="trg"><label class="chk" style="flex-direction:row;align-items:center;color:var(--ink);font-size:14px"><input type="checkbox" data-d="${d}" data-f="P"${i.P ? " checked" : ""}> Pasto da rimborsare</label>
     <label>Importo pasto (€)<input data-d="${d}" data-f="Tpasto" inputmode="decimal" value="${i.Tpasto !== undefined ? String(i.Tpasto).replace(".", ",") : ""}" placeholder="es. 12,50"></label></div>
     <p class="muted" style="margin:6px 0">Oltre ${pv("TrasfKm")} km: diaria ${eu(pv("TrasfDiaria"))}; fino a ${pv("TrasfKm")} km: ${eu(pv("TrasfOraria"))} per ora. La durata va dalla timbratura di uscita per la trasferta alla timbratura di rientro (senza timbrature: dalle/alle del MIS) e deve superare ${E.hm(pv("TrasfMinOre"))} ore. Con il pasto rimborsato l'importo si riduce di 1/3. Spunta le indennità spettanti.</p>
     ${ck("Tr", "Indennità di rischio", pv("IndRischio"))}${ck("Tc", "Indennità di campagna", pv("IndCampagna"))}${ck("Tg", "Indennità di guida", pv("IndGuida"))}
-    <div id="trRes">${trasfRisultato(st, i)}</div></div>`;
+    <div id="trRes">${trasfRisultato(st, i)}</div>${simrDatalist(st)}</div>`;
+}
+function simrDatalist(st) {
+  const usate = new Set();
+  for (const mm of Object.values(st.mesi || {})) for (const g of Object.values(mm.giorni || {})) if (g && g.Tdest) usate.add(g.Tdest);
+  const tutte = [...usate, ...(window.SIMR || []).filter((x) => !usate.has(x))];
+  return `<datalist id="simrList">${tutte.map((x) => `<option value="${esc(x)}">`).join("")}</datalist>`;
+}
+const kmCache = (() => { try { return JSON.parse(localStorage.getItem("cartellino-km") || "{}"); } catch (e) { return {}; } })();
+const sedeKm = (st) => ((st.params.SedePartenza || "").trim() || E.TRASF_DEF.SedePartenza);
+const kmKey = (sede, dest) => (sede || "").trim().toLowerCase() + "|" + (dest || "").trim().toLowerCase();
+function kmNoto(st, dest) {
+  const k = kmCache[kmKey(sedeKm(st), dest)]; if (k !== undefined) return k;
+  for (const mm of Object.values(st.mesi || {})) for (const g of Object.values(mm.giorni || {})) if (g && g.Tdest && g.Tkm !== undefined && g.Tdest.trim().toLowerCase() === (dest || "").trim().toLowerCase()) return g.Tkm;
+  return undefined;
 }
 function trasfRisultato(st, i) {
   const t = E.trasfertaGiorno(st.params, i);
@@ -297,6 +312,13 @@ function trasfRisultato(st, i) {
     ${t.pasto ? `<div><span>Rimborso pasto${t.pastoEur ? "" : " (scrivi l'importo)"}</span><b>${eu(t.pastoEur)}</b></div>` : ""}
     <div class="tt"><span>Totale da liquidare</span><b>${eu(t.totPasto)}</b></div></div>`;
 }
+const bustaDi = (anno, m) => { const k = m + 2; return k > 12 ? `${MESI[k - 13].toLowerCase()} ${anno + 1}` : `${MESI[k - 1].toLowerCase()} ${anno}`; };
+function bustaQuiHtml(st, Y, m) {
+  if (m <= 2) return "";
+  const c = E.calcCompensi(st, Y.months[m - 3], m - 2);
+  if (!c.totale) return "";
+  return `<p class="msg" style="margin:10px 0">Nella busta paga di ${MESI[m - 1].toLowerCase()} arrivano straordinari e trasferte di ${MESI[m - 3].toLowerCase()}: <b>${eu(c.totale)}</b> (straordinario ${eu(c.strEur)}, trasferte ${eu(c.tot)}, rimborso pasti ${eu(c.pasto)}).</p>`;
+}
 function compensiHtml(st, mr, m) {
   const c = E.calcCompensi(st, mr, m);
   if (!c.trasf.length && !c.strMin) return "";
@@ -307,7 +329,7 @@ function compensiHtml(st, mr, m) {
   return `<section class="sec comp"><h2>Trasferte e straordinari di ${MESI[m - 1].toLowerCase()}</h2>
   <div class="compk"><div><b>${c.n}</b><span>trasferte (${c.nDiaria} a diaria, ${c.nOraria} orarie)</span></div><div><b>${eu(c.tot)}</b><span>importo trasferte</span></div><div><b>${eu(c.pasto)}</b><span>rimborso pasti (${c.nPasti})</span></div>
   <div><b>${E.hm(c.strMin)}</b><span>ore di straordinario pomeridiano da liquidare</span></div><div><b>${eu(c.strEur)}</b><span>straordinario pomeridiano lordo a ${(+sto).toLocaleString("it-IT", { maximumFractionDigits: 4 })} €/ora</span></div>
-  <div class="tot"><b>${eu(c.totale)}</b><span>totale del mese (compensi lordi + rimborso pasti)</span></div></div>
+  <div class="tot"><b>${eu(c.totale)}</b><span>totale del mese (compensi lordi + rimborso pasti) · in busta paga di ${bustaDi(st.anno, m)}</span></div></div>
   ${c.trasf.length ? `<div class="scroll"><table class="t"><thead><tr><th>Giorno</th><th>Destinazione</th><th>Km</th><th>Uscita–rientro</th><th>Durata</th><th>Tipo</th><th>Importo</th><th>Riduz. 1/3</th><th>Indennità</th><th>Totale trasferta</th><th>Rimborso pasto</th><th>Da liquidare</th></tr></thead><tbody>${righe}</tbody>
   <tfoot><tr><td colspan="6">Totale</td><td>${eu(c.base)}</td><td>${c.rid ? "− " + eu(c.rid) : ""}</td><td>${eu(c.ind)}</td><td>${eu(c.tot)}</td><td>${eu(c.pasto)}</td><td><b>${eu(c.tot + c.pasto)}</b></td></tr></tfoot></table></div>` : `<p class="muted">Nessuna trasferta (giustificativo MIS) nel mese.</p>`}
   <p class="muted">Importi lordi indicativi: trasferta valida oltre ${E.hm(P.TrasfMinOre ?? E.TRASF_DEF.TrasfMinOre)} ore dall'uscita al rientro timbrati; straordinario pomeridiano = ore da liquidare del mese (saldo positivo meno banca ore); ore intere per la trasferta oraria; la riduzione di 1/3 si applica alla diaria o all'importo orario, non alle indennità. Valori modificabili in Parametri.</p></section>`;
@@ -357,7 +379,7 @@ function monthView(st, Y, m) {
   <p class="legend dockhint">Clicca il numero di un giorno (nella tabella o nel calendario) per aprire la finestra del giorno, con il dettaglio, i giustificativi (anche più di uno nello stesso giorno) e come è calcolato il saldo.</p>
   <p class="legend">Dovuto ${E.tm(st.params.DovutoMe)} nei giorni di rientro (${esc(mm.rientri)}), ${E.tm(s.dovNR)} negli altri. Orari: scrivi 8:57 oppure 0857. "Cod." vuoto: se c'è un ritardo l'app mette ADG da sola. Per una trasferta (MIS) con pasto rimborsato spunta "Rimb. pasto".</p>
   </div></div>
-  <div id="compBox">${compensiHtml(st, mr, m)}</div>
+  <div id="compBox">${bustaQuiHtml(st, Y, m)}${compensiHtml(st, mr, m)}</div>
   ${weeksHtml(s)}`;
 }
 function noteSaldo(s, m) {
@@ -415,7 +437,7 @@ function refreshMonth() {
     const xb = $("#x" + r.d); if (xb) { const tmp3 = document.createElement("div"); tmp3.innerHTML = xbHtml(r); xb.replaceWith(tmp3.firstElementChild); }
   }
   const ki = $("#kIeri"); if (ki) ki.innerHTML = saldoIeriHtml(st, mr, m);
-  const cb = $("#compBox"); if (cb) cb.innerHTML = compensiHtml(st, mr, m);
+  const cb = $("#compBox"); if (cb) cb.innerHTML = bustaQuiHtml(st, Y, m) + compensiHtml(st, mr, m);
   $("#kSal").textContent = s.compilato ? sgn(s.sal) : "—"; $("#kSal").parentElement.classList.toggle("neg", s.sal < 0);
   $("#kNote").textContent = noteSaldo(s, m); $("#kDov").textContent = hm(s.dov); $("#kPre").textContent = hm(s.prest);
   $("#kBuo").textContent = s.buoni; $("#kPrev").textContent = s.prev ? hm(s.prev) : "0.00"; $("#kStr").textContent = hm(s.str); $("#kPnr").textContent = hm(s.prr);
@@ -462,9 +484,13 @@ document.addEventListener("change", (ev) => {
     }
     else if (f === "P") { if (t.checked) g.P = true; else delete g.P; }
     else if (f === "Tr" || f === "Tc" || f === "Tg") { if (t.checked) g[f] = true; else delete g[f]; }
-    else if (f === "Tkm") { const v = String(t.value).trim().replace(",", "."); if (v === "") delete g.Tkm; else if (Number.isNaN(+v) || +v < 0) { t.value = g.Tkm ?? ""; note("Distanza non valida: scrivi i km, ad esempio 95.", true); return; } else g.Tkm = Math.round(+v); }
+    else if (f === "Tkm") { const v = String(t.value).trim().replace(",", "."); if (v === "") delete g.Tkm; else if (Number.isNaN(+v) || +v < 0) { t.value = g.Tkm ?? ""; note("Distanza non valida: scrivi i km, ad esempio 95.", true); return; } else g.Tkm = Math.round(+v); delete g.TkmInfo; }
     else if (f === "Tpasto") { const v = String(t.value).trim().replace("€", "").replace(",", "."); if (v === "") delete g.Tpasto; else if (Number.isNaN(+v) || +v < 0) { t.value = g.Tpasto ?? ""; note("Importo del pasto non valido: scrivi ad esempio 12,50.", true); return; } else { g.Tpasto = Math.round(+v * 100) / 100; if (!g.P) { g.P = true; document.querySelectorAll(`[data-d="${d}"][data-f="P"]`).forEach((el) => (el.checked = true)); } } }
-    else if (f === "Tdest") { const v = t.value.trim(); if (v) g.Tdest = v; else delete g.Tdest; }
+    else if (f === "Tdest") {
+      const v = t.value.trim(); if (v) g.Tdest = v; else delete g.Tdest;
+      const k = v ? kmNoto(st, v) : undefined;
+      if (k !== undefined && g.Tkm === undefined) { g.Tkm = k; g.TkmInfo = `${k} km (come l'ultima volta per questa destinazione)`; document.querySelectorAll(`[data-d="${d}"][data-f="Tkm"]`).forEach((el) => (el.value = k)); const ki = $("#kmInfo"); if (ki) ki.textContent = g.TkmInfo; }
+    }
     else {
       const v = toMin(t.value);
       if (Number.isNaN(v)) { t.value = hhmm(g[f]); note(`Orario non valido nel giorno ${d}: scrivi ad esempio 8:57 oppure 0857.`, true); return; }
@@ -842,10 +868,10 @@ function compAnnoHtml(st, Y) {
   const c = Y.months.map((mr) => ({ m: mr.m, c: E.calcCompensi(st, mr, mr.m) })).filter((x) => x.c.n || x.c.strMin);
   if (!c.length) return "";
   const T = (k) => c.reduce((a, x) => a + x.c[k], 0);
-  return `<section class="sec comp"><h2>Trasferte e straordinari nell'anno</h2><div class="scroll"><table class="t"><thead><tr><th>Mese</th><th>Trasferte</th><th>di cui a diaria</th><th>Importo trasferte</th><th>Rimborso pasti</th><th>Ore straord. pomeridiano</th><th>Straordinario lordo</th><th>Totale (con rimborsi)</th></tr></thead><tbody>
-  ${c.map((x) => `<tr><td><a href="#${slug(x.m)}">${MESI[x.m - 1]}</a></td><td>${x.c.n}</td><td>${x.c.nDiaria}</td><td>${eu(x.c.tot)}</td><td>${eu(x.c.pasto)}</td><td>${E.hm(x.c.strMin)}</td><td>${eu(x.c.strEur)}</td><td><b>${eu(x.c.totale)}</b></td></tr>`).join("")}</tbody>
-  <tfoot><tr><td>Totale</td><td>${T("n")}</td><td>${T("nDiaria")}</td><td>${eu(T("tot"))}</td><td>${eu(T("pasto"))}</td><td>${E.hm(T("strMin"))}</td><td>${eu(T("strEur"))}</td><td><b>${eu(T("totale"))}</b></td></tr></tfoot></table></div>
-  <p class="muted">Importi lordi indicativi calcolati con i valori in Parametri; fa fede la liquidazione dell'ufficio.</p></section>`;
+  return `<section class="sec comp"><h2>Trasferte e straordinari nell'anno</h2><div class="scroll"><table class="t"><thead><tr><th>Mese</th><th>In busta paga</th><th>Trasferte</th><th>di cui a diaria</th><th>Importo trasferte</th><th>Rimborso pasti</th><th>Ore straord. pomeridiano</th><th>Straordinario lordo</th><th>Totale (con rimborsi)</th></tr></thead><tbody>
+  ${c.map((x) => `<tr><td><a href="#${slug(x.m)}">${MESI[x.m - 1]}</a></td><td>${bustaDi(st.anno, x.m)}</td><td>${x.c.n}</td><td>${x.c.nDiaria}</td><td>${eu(x.c.tot)}</td><td>${eu(x.c.pasto)}</td><td>${E.hm(x.c.strMin)}</td><td>${eu(x.c.strEur)}</td><td><b>${eu(x.c.totale)}</b></td></tr>`).join("")}</tbody>
+  <tfoot><tr><td>Totale</td><td></td><td>${T("n")}</td><td>${T("nDiaria")}</td><td>${eu(T("tot"))}</td><td>${eu(T("pasto"))}</td><td>${E.hm(T("strMin"))}</td><td>${eu(T("strEur"))}</td><td><b>${eu(T("totale"))}</b></td></tr></tfoot></table></div>
+  <p class="muted">Straordinari e trasferte di un mese sono liquidati nella busta paga di due mesi dopo. Importi lordi indicativi calcolati con i valori in Parametri; fa fede la liquidazione dell'ufficio.</p></section>`;
 }
 function yearViewBase(st, Y) {
   const rows = Y.months.map((mr) => ({ m: mr.m, s: mr.sum }));
@@ -911,7 +937,8 @@ const PT = [["DovutoStd", "Orario nei giorni senza rientro (con 1 rientro)", "ti
   ["TrasfKm", "Trasferte: oltre questi km si paga la diaria", "num"], ["TrasfDiaria", "Diaria trasferta (€)", "num"], ["TrasfOraria", "Trasferta oraria: € per ora", "num"],
   ["TrasfMinOre", "Durata minima della trasferta (deve superarla)", "time"], ["TrasfOreIntere", "Trasferta oraria a ore intere (1 sì, 0 a minuti)", "num"], ["TrasfRidPasto", "Riduzione con pasto rimborsato (0,3333 = 1/3)", "num"],
   ["IndRischio", "Indennità di rischio per trasferta (€)", "num"], ["IndCampagna", "Indennità di campagna per trasferta (€)", "num"], ["IndGuida", "Indennità di guida per trasferta (€)", "num"],
-  ["StraordOrario", "Straordinario: valore orario lordo (€, D3 = 23,6429)", "num"]];
+  ["StraordOrario", "Straordinario: valore orario lordo (€, D3 = 23,6429)", "num"],
+  ["SedePartenza", "Trasferte: sede da cui calcolare i km (strada più breve)", "text"]];
 function paramView(st) {
   const P = st.params;
   const drv = window.Drive ? `<section class="sec"><h2>Sincronizzazione con Google Drive</h2>
@@ -1029,6 +1056,52 @@ async function cancellaAnno() {
   location.hash = "anno"; route();
   conAnnulla(`Dati del ${a} cancellati.`, a, prima, mesi);
 }
+/* ---------- km della trasferta: geocodifica OpenStreetMap (Nominatim) + percorsi stradali OSRM, si sceglie il più corto ---------- */
+const geoCache = (() => { try { return JSON.parse(localStorage.getItem("cartellino-geo") || "{}"); } catch (e) { return {}; } })();
+async function geocodifica(q) {
+  const k = q.trim().toLowerCase();
+  if (geoCache[k]) return geoCache[k];
+  const u = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=it&accept-language=it&q=" + encodeURIComponent(q);
+  const r = await fetch(u, { headers: { Accept: "application/json" } });
+  if (!r.ok) throw new Error("servizio indirizzi non raggiungibile (" + r.status + ")");
+  const j = await r.json();
+  if (!j.length) return null;
+  const v = { lat: +j[0].lat, lon: +j[0].lon, nome: j[0].display_name };
+  geoCache[k] = v; try { localStorage.setItem("cartellino-geo", JSON.stringify(geoCache)); } catch (e) {}
+  return v;
+}
+async function calcolaKm(d) {
+  const st = cur(), mm = st.mesi[VIEW.m], g = mm.giorni[d] || {}, info = $("#kmInfo");
+  const sede = sedeKm(st), dest = (g.Tdest || "").trim();
+  const msg = (t, err) => { if (info) info.textContent = t; if (err) note(t, true); };
+  if (!sede) { msg("Indica prima l'indirizzo della sede in Parametri → «Trasferte: indirizzo della sede di servizio».", true); return; }
+  if (!dest) { msg("Scrivi prima la destinazione (meglio con il comune, es. «Diga di Monte Pranu, Tratalias»).", true); return; }
+  msg("Calcolo in corso…");
+  try {
+    const varianti = (q) => {
+      const base = q.replace(/\s*\(([^)]*)\)/g, "").trim(), alt = (q.match(/\(([^)]*)\)/) || [])[1];
+      const senza = base.replace(/^(Diga|Traversa|Impianto di sollevamento|Centrale idroelettrica|Potabilizzatore)\s+(di |del |della |dei )?/i, "");
+      return [q, base + ", Sardegna", /^Diga/i.test(base) ? "Diga di " + senza + ", Sardegna" : "", /^Diga/i.test(base) ? "Lago " + senza + ", Sardegna" : "", alt ? alt + ", Sardegna" : "", senza + ", Sardegna"].filter(Boolean);
+    };
+    const trova = async (q) => { for (const v of varianti(q)) { const x = await geocodifica(v); if (x) return x; await new Promise((r) => setTimeout(r, 1100)); } return null; };
+    const a = (await geocodifica(sede.replace(/^ENAS,\s*/i, ""))) || (await geocodifica("Via Goffredo Mameli 88, Cagliari")), b = await trova(dest);
+    if (!a) { msg("Indirizzo della sede non trovato: scrivilo più completo in Parametri.", true); return; }
+    if (!b) { msg("Destinazione non trovata: aggiungi il comune o un indirizzo (es. «…, Tratalias»).", true); return; }
+    const u = `https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?alternatives=3&overview=false&steps=false`;
+    const r = await fetch(u); if (!r.ok) throw new Error("servizio percorsi non raggiungibile (" + r.status + ")");
+    const j = await r.json(); if (j.code !== "Ok" || !j.routes || !j.routes.length) { msg("Nessun percorso stradale trovato.", true); return; }
+    const corto = j.routes.reduce((x, y) => (y.distance < x.distance ? y : x));
+    const km = Math.round(corto.distance / 1000);
+    const gg = (mm.giorni[d] = mm.giorni[d] || {});
+    kmCache[kmKey(sede, dest)] = km; try { localStorage.setItem("cartellino-km", JSON.stringify(kmCache)); } catch (e) {}
+    gg.Tkm = km; gg.TkmInfo = `${km} km di sola andata da ${sede.replace(/^ENAS,\s*/i, "sede ENAS, ")}, il più corto di ${j.routes.length} ${j.routes.length === 1 ? "percorso" : "percorsi"} (${b.nome.split(",").slice(0, 3).join(",")})`;
+    tocca(mm, d); markMonth(VIEW.m); store.nuovo = false;
+    refreshMonth(); disegnaPannello(true);
+    note(`Trasferta del ${d}: ${km} km dalla sede (strada più breve tra quelle proposte).`);
+  } catch (e) {
+    msg("Calcolo dei km non riuscito: " + (e.message || e) + ". Controlla la connessione oppure scrivi i km a mano.", true);
+  }
+}
 async function act(v) {
   if (v === "clearmonth") { if (VIEW.v === "mese") cancellaMese(VIEW.m); else note("Apri prima il mese da cancellare, poi scegli di nuovo «Cancella i dati del mese».", true); return; }
   if (v === "clearyear") { cancellaAnno(); return; }
@@ -1045,6 +1118,7 @@ async function act(v) {
     refreshMonth(); disegnaPannello(true); return;
   }
   if (v === "dchiudi") { chiudiDock(); return; }
+  if (v === "calckm") { calcolaKm(pannello); return; }
   if (v === "gcanc") { cancellaTimbrature(pannello); return; }
   if (v === "gripr") { ripristinaTimbrature(pannello); return; }
   if (v === "vtab" || v === "vcal") { try { localStorage.setItem("cartellino-vista", v === "vcal" ? "cal" : "tab"); } catch (e) {} const g = document.querySelector(".mgrid"); if (g) { g.classList.toggle("vcal", v === "vcal"); g.classList.toggle("vtab", v === "vtab"); } document.querySelectorAll(".vsw button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.act === v)); return; }
