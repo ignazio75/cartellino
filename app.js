@@ -337,12 +337,14 @@ function trasfRisultato(st, i) {
     ${t.pasto ? `<div><span>Rimborso pasto${t.pastoEur ? "" : " (scrivi l'importo)"}</span><b>${eu(t.pastoEur)}</b></div>` : ""}
     <div class="tt"><span>Totale da liquidare</span><b>${eu(t.totPasto)}</b></div></div>`;
 }
+/* ore.minuti -> ore decimali come in busta paga (12.31 = 12,52) */
+const oreDec = (min) => (Math.round((Number(min) || 0) / 60 * 100) / 100).toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const bustaDi = (anno, m) => { const k = m + 2; return k > 12 ? `${MESI[k - 13].toLowerCase()} ${anno + 1}` : `${MESI[k - 1].toLowerCase()} ${anno}`; };
 function bustaQuiHtml(st, Y, m) {
   if (m <= 2) return "";
   const c = E.calcCompensi(st, Y.months[m - 3], m - 2);
   if (!c.totale && !c.strMin) return "";
-  return `<p class="msg" style="margin:10px 0">Nella busta paga di ${MESI[m - 1].toLowerCase()} arrivano da ${MESI[m - 3].toLowerCase()}: ${[c.totale ? `trasferte <b>${eu(c.totale)}</b> (indennità ${eu(c.tot)}, rimborso pasti ${eu(c.pasto)})` : "", c.strMin ? `<b>${E.hm(c.strMin)}</b> ore di straordinario pomeridiano` : ""].filter(Boolean).join(" e ")}.</p>`;
+  return `<p class="msg" style="margin:10px 0">Nella busta paga di ${MESI[m - 1].toLowerCase()} arrivano da ${MESI[m - 3].toLowerCase()}: ${[c.totale ? `trasferte <b>${eu(c.totale)}</b> (indennità ${eu(c.tot)}, rimborso pasti ${eu(c.pasto)})` : "", c.strMin ? `<b>${E.hm(c.strMin)}</b> ore di straordinario pomeridiano (in busta paga <b>${oreDec(c.strMin)}</b> ore decimali)` : ""].filter(Boolean).join(" e ")}.</p>`;
 }
 function compensiHtml(st, mr, m) {
   const c = E.calcCompensi(st, mr, m);
@@ -354,7 +356,8 @@ function compensiHtml(st, mr, m) {
   return `<section class="sec comp"><h2>Trasferte e straordinari di ${MESI[m - 1].toLowerCase()}</h2>
   <div class="compk"><div><b>${c.n}</b><span>trasferte (${c.nDiaria} a diaria, ${c.nOraria} orarie)</span></div><div><b>${eu(c.tot)}</b><span>importo trasferte</span></div><div><b>${eu(c.pasto)}</b><span>rimborso pasti (${c.nPasti})</span></div>
   <div class="tot"><b>${eu(c.totale)}</b><span>trasferte + rimborso pasti · in busta paga di ${bustaDi(st.anno, m)}</span></div>
-  <div><b>${E.hm(c.strMin)}</b><span>ore di straordinario pomeridiano da liquidare (in busta paga di ${bustaDi(st.anno, m)})</span></div></div>
+  <div><b>${E.hm(c.strMin)}</b><span>ore di straordinario pomeridiano da liquidare (ore.minuti)</span></div>
+  <div><b>${oreDec(c.strMin)}</b><span>stesse ore come in busta paga di ${bustaDi(st.anno, m)} (ore decimali)</span></div></div>
   ${c.trasf.length ? `<div class="scroll"><table class="t"><thead><tr><th>Giorno</th><th>Destinazione</th><th>Km</th><th>Uscita–rientro</th><th>Durata</th><th>Tipo</th><th>Importo</th><th>Riduz. 1/3</th><th>Indennità</th><th>Totale trasferta</th><th>Rimborso pasto</th><th>Da liquidare</th></tr></thead><tbody>${righe}</tbody>
   <tfoot><tr><td colspan="6">Totale</td><td>${eu(c.base)}</td><td>${c.rid ? "− " + eu(c.rid) : ""}</td><td>${eu(c.ind)}</td><td>${eu(c.tot)}</td><td>${eu(c.pasto)}</td><td><b>${eu(c.tot + c.pasto)}</b></td></tr></tfoot></table></div>` : `<p class="muted">Nessuna trasferta (giustificativo MIS) nel mese.</p>`}
   <p class="muted">Importi lordi indicativi: trasferta valida oltre ${E.hm(P.TrasfMinOre ?? E.TRASF_DEF.TrasfMinOre)} ore dall'uscita al rientro timbrati; straordinario pomeridiano = ore da liquidare del mese (saldo positivo meno banca ore); ore intere per la trasferta oraria; la riduzione di 1/3 si applica alla diaria o all'importo orario, non alle indennità. Valori modificabili in Parametri.</p></section>`;
@@ -900,10 +903,10 @@ function compAnnoHtml(st, Y) {
   const c = Y.months.map((mr) => ({ m: mr.m, c: E.calcCompensi(st, mr, mr.m) })).filter((x) => x.c.n || x.c.strMin);
   if (!c.length) return "";
   const T = (k) => c.reduce((a, x) => a + x.c[k], 0);
-  return `<section class="sec comp"><h2>Trasferte e straordinari nell'anno</h2><div class="scroll"><table class="t"><thead><tr><th>Mese</th><th>In busta paga</th><th>Trasferte</th><th>di cui a diaria</th><th>Importo trasferte</th><th>Rimborso pasti</th><th>Totale trasferte + pasti</th><th>Ore straord. pomeridiano</th></tr></thead><tbody>
-  ${c.map((x) => `<tr><td><a href="#${slug(x.m)}">${MESI[x.m - 1]}</a></td><td>${bustaDi(st.anno, x.m)}</td><td>${x.c.n}</td><td>${x.c.nDiaria}</td><td>${eu(x.c.tot)}</td><td>${eu(x.c.pasto)}</td><td><b>${eu(x.c.totale)}</b></td><td>${E.hm(x.c.strMin)}</td></tr>`).join("")}</tbody>
-  <tfoot><tr><td>Totale</td><td></td><td>${T("n")}</td><td>${T("nDiaria")}</td><td>${eu(T("tot"))}</td><td>${eu(T("pasto"))}</td><td><b>${eu(T("totale"))}</b></td><td>${E.hm(T("strMin"))}</td></tr></tfoot></table></div>
-  <p class="muted">Straordinari e trasferte di un mese sono liquidati nella busta paga di due mesi dopo. Importi lordi indicativi calcolati con i valori in Parametri; fa fede la liquidazione dell'ufficio.</p></section>`;
+  return `<section class="sec comp"><h2>Trasferte e straordinari nell'anno</h2><div class="scroll"><table class="t"><thead><tr><th>Mese</th><th>In busta paga</th><th>Trasferte</th><th>di cui a diaria</th><th>Importo trasferte</th><th>Rimborso pasti</th><th>Totale trasferte + pasti</th><th>Ore straord. pomeridiano</th><th>In busta paga (ore decimali)</th></tr></thead><tbody>
+  ${c.map((x) => `<tr><td><a href="#${slug(x.m)}">${MESI[x.m - 1]}</a></td><td>${bustaDi(st.anno, x.m)}</td><td>${x.c.n}</td><td>${x.c.nDiaria}</td><td>${eu(x.c.tot)}</td><td>${eu(x.c.pasto)}</td><td><b>${eu(x.c.totale)}</b></td><td>${E.hm(x.c.strMin)}</td><td>${oreDec(x.c.strMin)}</td></tr>`).join("")}</tbody>
+  <tfoot><tr><td>Totale</td><td></td><td>${T("n")}</td><td>${T("nDiaria")}</td><td>${eu(T("tot"))}</td><td>${eu(T("pasto"))}</td><td><b>${eu(T("totale"))}</b></td><td>${E.hm(T("strMin"))}</td><td>${oreDec(T("strMin"))}</td></tr></tfoot></table></div>
+  <p class="muted">Le ore sono scritte in ore.minuti (12.31 = 12 ore e 31 minuti); in busta paga compaiono in ore decimali (12,52). Straordinari e trasferte di un mese sono liquidati nella busta paga di due mesi dopo. Importi lordi indicativi calcolati con i valori in Parametri; fa fede la liquidazione dell'ufficio.</p></section>`;
 }
 function yearViewBase(st, Y) {
   const rows = Y.months.map((mr) => ({ m: mr.m, s: mr.sum }));
