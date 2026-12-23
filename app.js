@@ -282,10 +282,10 @@ function trasfBlocco(st, d, i) {
   return `<div class="pblock trasf"><h3>Trasferta (MIS)</h3>
     <div class="trg"><label>Destinazione (opere SIMR in elenco o testo libero)<input data-d="${d}" data-f="Tdest" autocomplete="off" value="${esc(i.Tdest || "")}" placeholder="scrivi parte del nome: «villanovatulo», «pranu», «traversa»…"><div class="dsug" id="destSug" hidden></div></label>
     <label>Distanza (km)<input data-d="${d}" data-f="Tkm" inputmode="numeric" value="${i.Tkm ?? ""}" placeholder="km"></label></div>
-    <p style="margin:6px 0 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn" data-act="calckm" title="Calcola i km stradali dalla sede alla destinazione">📍 Calcola km (strada più breve)</button><span class="muted" id="kmInfo">${i.TkmInfo ? esc(i.TkmInfo) : ""}</span></p>
+    <p style="margin:6px 0 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn" data-act="calckm" title="Km stradali di sola andata dalla sede, sul percorso più breve">📍 Calcola km</button><span class="muted" id="kmInfo">${i.TkmInfo ? esc(i.TkmInfo) : ""}</span></p>
     <div class="trg"><label class="chk" style="flex-direction:row;align-items:center;color:var(--ink);font-size:14px"><input type="checkbox" data-d="${d}" data-f="P"${i.P ? " checked" : ""}> Pasto da rimborsare</label>
     <label>Importo pasto (€)<input data-d="${d}" data-f="Tpasto" inputmode="decimal" value="${i.Tpasto !== undefined ? String(i.Tpasto).replace(".", ",") : ""}" placeholder="es. 12,50"></label></div>
-    <p class="muted" style="margin:6px 0">Oltre ${pv("TrasfKm")} km: diaria ${eu(pv("TrasfDiaria"))}; fino a ${pv("TrasfKm")} km: ${eu(pv("TrasfOraria"))} per ora. La durata va dalla timbratura di uscita per la trasferta alla timbratura di rientro (senza timbrature: dalle/alle del MIS) e deve superare ${E.hm(pv("TrasfMinOre"))} ore. Con il pasto rimborsato l'importo si riduce di 1/3. Spunta le indennità spettanti.</p>
+    <p class="muted" style="margin:6px 0">Oltre ${pv("TrasfKm")} km: diaria ${eu(pv("TrasfDiaria"))} · fino a ${pv("TrasfKm")} km: ${eu(pv("TrasfOraria"))}/ora · serve più di ${E.hm(pv("TrasfMinOre"))} ore dall'uscita al rientro · pasto rimborsato: −1/3.</p>
     ${ck("Tr", "Indennità di rischio", pv("IndRischio"))}${ck("Tc", "Indennità di campagna", pv("IndCampagna"))}${ck("Tg", "Indennità di guida", pv("IndGuida"))}
     <div id="trRes">${trasfRisultato(st, i)}</div></div>`;
 }
@@ -537,7 +537,7 @@ document.addEventListener("change", (ev) => {
     else if (f === "Tdest") {
       const v = t.value.trim(); if (v) g.Tdest = v; else delete g.Tdest;
       const k = v ? kmNoto(st, v) : undefined;
-      if (k !== undefined && (g.Tkm === undefined || g.TkmInfo)) { g.Tkm = k; g.TkmInfo = kmSIMR(st, v) !== undefined ? `${k} km dalla tabella delle distanze SIMR (sede ENAS di Cagliari)` : `${k} km (come l'ultima volta per questa destinazione)`; document.querySelectorAll(`[data-d="${d}"][data-f="Tkm"]`).forEach((el) => (el.value = k)); const ki = $("#kmInfo"); if (ki) ki.textContent = g.TkmInfo; }
+      if (k !== undefined && (g.Tkm === undefined || g.TkmInfo)) { g.Tkm = k; g.TkmInfo = kmSIMR(st, v) !== undefined ? `${k} km, dalla tabella delle opere SIMR` : `${k} km, come l'ultima volta`; document.querySelectorAll(`[data-d="${d}"][data-f="Tkm"]`).forEach((el) => (el.value = k)); const ki = $("#kmInfo"); if (ki) ki.textContent = g.TkmInfo; }
     }
     else {
       const v = toMin(t.value);
@@ -691,6 +691,10 @@ function intervalliTimbrature(st, r) {
     const pausa = r.up === i[u] && r.rp === i[e];
     out.push({ a: i[u], b: i[e], tipo: pausa ? "pausa" : "usc", label: pausa ? "Pausa pranzo" : `Uscita e rientro` });
   });
+  /* uscita anticipata: l'ultima timbratura è un'uscita prima della fine dell'orario dovuto */
+  const ord = ["H", "I", "J", "K", "L", "M", "N", "O"].filter((f) => i[f] !== undefined), ult = ord[ord.length - 1];
+  if (ult && "IKMO".includes(ult) && r.uscitaPrevista !== null && r.uscitaPrevista !== undefined && r.uscitaPrevista > i[ult] + 1)
+    out.push({ a: i[ult], b: r.uscitaPrevista, tipo: "ant", label: "Uscita anticipata (fino all'orario dovuto)" });
   return out;
 }
 const copre = (j, a, b) => j && j.D && j.F !== undefined && j.G !== undefined && j.F <= a + 1 && j.G >= b - 1 && j.G - j.F <= b - a + 120;
@@ -706,7 +710,7 @@ function giustAuto(st, r) {
   const ore = st.codes.filter((c) => ["O", "GO", "P", "A"].includes(c.tipo)).sort((a, b) => a.cod.localeCompare(b.cod));
   return iv.map((v) => {
     const sel = giustDi(i, v.a, v.b);
-    const vuoto = v.tipo === "pausa" ? "Pausa pranzo (nessun codice)" : v.tipo === "rit" ? "— da giustificare —" : "— nessuno —";
+    const vuoto = v.tipo === "pausa" ? "Pausa pranzo (nessun codice)" : v.tipo === "rit" || v.tipo === "ant" ? "— da giustificare —" : "— nessuno —";
     const opz = `<option value="">${vuoto}</option>` + ore.map((c) => `<option value="${esc(c.cod)}"${c.cod === sel ? " selected" : ""}>${esc(c.cod)} – ${esc(c.des)}</option>`).join("");
     return `<div class="ga${v.tipo === "pausa" ? " p" : ""}"><span class="gt"><b>${hhmm(v.a)}–${hhmm(v.b)}</b><small>${esc(v.label)} · ${hm(v.b - v.a)}</small></span>
       <select data-d="${r.d}" data-f="R${v.a}-${v.b}" aria-label="Giustificativo ${hhmm(v.a)}–${hhmm(v.b)}">${opz}</select></div>`;
@@ -949,6 +953,8 @@ function yearViewBase(st, Y) {
 /* ---------------- monte ore ---------------- */
 const CARDS = [["FAP", "Ferie anni precedenti"], ["FER", "Ferie anno corrente"], ["FEO", "Ferie ad ore"], ["FSO", "Festività soppresse"], ["GRA", "Gravi motivi di famiglia"], ["PEP", "Esigenze personali"], ["ASS", "Assemblea sindacale"], ["ORS", "Organismi scolastici"], ["HGG", "Permesso L. 104/92 (mese)"], ["BOR", "Banca ore"]];
 let monteMese = null;
+/* monte ore: per le voci in ore mostra ore.minuti e, tra parentesi, le ore decimali da confrontare con busta paga/SIBAR */
+const hmDec = (x) => { if (x === null || x === undefined || x === "") return "—"; const v = Number(x) || 0; return `${hm(Math.round(v * 60))} <span class="muted dec">(${dec(v)})</span>`; };
 function monteView(st, Y) {
   const sel = $("#monteMese"); if (sel) monteMese = +sel.value;
   const MM = monteMese || Y.meseRif, MO = E.calcMonte(st, Y, MM);
@@ -957,18 +963,19 @@ function monteView(st, Y) {
     const r = MO[c]; if (!r) return "";
     const ore = r.uni === "ore", pct = r.H ? Math.min(100, Math.max(0, (r.K / r.H) * 100)) : 0;
     const fin = r.L !== null && ((r.H > 0 && r.L <= 0.004) || r.L < -0.004);
-    return `<div class="card${c === "FER" || c === "FAP" ? " key" : ""}${fin ? " esaurito" : ""}"><h3>${esc(t)}</h3><div class="v">${r.L === null ? "—" : dec(r.L)} <small style="font-size:15px;font-weight:600">${ore ? "ore residue" : "giorni residui"}</small></div>
-      <div class="bar"><i style="width:${pct}%"></i></div><div class="ft"><span>${dec(r.K)} ${ore ? "utilizzate" : "utilizzati"}</span><span>${dec(r.H)} ${c === "BOR" ? "accantonate" : ore ? "maturate" : "maturati"}</span></div></div>`;
+    return `<div class="card${c === "FER" || c === "FAP" ? " key" : ""}${fin ? " esaurito" : ""}"><h3>${esc(t)}</h3><div class="v">${r.L === null ? "—" : ore ? hm(Math.round(r.L * 60)) : dec(r.L)} <small style="font-size:15px;font-weight:600">${ore ? "ore residue" : "giorni residui"}</small></div>
+      ${ore && r.L !== null ? `<div class="muted dec">= ${dec(r.L)} ore decimali</div>` : ""}
+      <div class="bar"><i style="width:${pct}%"></i></div><div class="ft"><span>${ore ? hmDec(r.K) : dec(r.K)} ${ore ? "utilizzate" : "utilizzati"}</span><span>${ore ? hmDec(r.H) : dec(r.H)} ${c === "BOR" ? "accantonate" : ore ? "maturate" : "maturati"}</span></div></div>`;
   };
   const rows = Object.values(MO).map((r) => {
     const sp = r.cod === "PNR" || r.cod === "BOR" || r.cod === "HGG";
     const inp = (k, v) => `<input data-mo="${r.cod}.${k}" inputmode="decimal" value="${v ?? ""}" aria-label="${k} ${r.cod}">`;
     const fin = r.L !== null && r.L !== undefined && ((r.H > 0 && r.L <= 0.004) || r.L < -0.004);
-    return `<tr${fin ? ' class="esaurito"' : ""}><td><b>${esc(r.cod)}</b> <span class="muted">${esc(r.des)}</span></td><td>${r.cod === "PNR" || r.cod === "BOR" ? dec(r.H) : inp("H", st.monte[r.cod]?.H)}</td><td>${sp ? "" : inp("I", st.monte[r.cod]?.I || "")}</td><td>${dec(r.J)}</td><td>${dec(r.K)}</td><td><b>${dec(r.L)}</b></td><td>${r.cod === "PNR" || r.cod === "HGG" ? "" : inp("S", st.monte[r.cod]?.S)}</td><td class="muted">${esc(r.uni)}</td></tr>`;
+    return `<tr${fin ? ' class="esaurito"' : ""}><td><b>${esc(r.cod)}</b> <span class="muted">${esc(r.des)}</span></td><td>${r.cod === "PNR" || r.cod === "BOR" ? dec(r.H) : inp("H", st.monte[r.cod]?.H)}</td><td>${sp ? "" : inp("I", st.monte[r.cod]?.I || "")}</td><td>${r.uni === "ore" ? hmDec(r.J) : dec(r.J)}</td><td>${r.uni === "ore" ? hmDec(r.K) : dec(r.K)}</td><td><b>${r.uni === "ore" ? hmDec(r.L) : dec(r.L)}</b></td><td>${r.cod === "PNR" || r.cod === "HGG" ? "" : inp("S", st.monte[r.cod]?.S)}</td><td class="muted">${esc(r.uni)}</td></tr>`;
   }).join("");
   return `<section class="sec"><div style="display:flex;flex-wrap:wrap;gap:12px;align-items:end;justify-content:space-between"><h2 style="margin:0">Il mio monte ore – fine ${MESI[MM - 1].toLowerCase()} ${st.anno}</h2>
     <label class="muted">Situazione a fine mese <select id="monteMese" class="btn">${MESI.map((n, i) => `<option value="${i + 1}"${i + 1 === MM ? " selected" : ""}>${n}</option>`).join("")}</select></label></div>
-    <p class="muted">Le ferie godute fino a ${MESI[(st.params.MeseLimiteAP || 6) - 1].toLowerCase()} scalano prima le ferie degli anni precedenti, poi quelle dell'anno. Valori in giorni o in ore decimali, come SIBAR.</p>
+    <p class="muted">Le ferie godute fino a ${MESI[(st.params.MeseLimiteAP || 6) - 1].toLowerCase()} scalano prima le ferie degli anni precedenti, poi quelle dell'anno. Le ore sono in ore.minuti (3.49 = 3 ore e 49 minuti) e tra parentesi in ore decimali (3,82), come in busta paga e in SIBAR; i giorni restano in giorni.</p>
     <div class="cards">${CARDS.map(([c, t]) => card(c, t)).join("")}
     <div class="card"><h3>PNR da recuperare (${MESI[MM - 1].toLowerCase()})</h3><div class="v">${hm(pnr.prr)} <small style="font-size:15px;font-weight:600">ore</small></div><div class="ft"><span>${hm(pnr.pnr)} usate nel mese</span><span>${hm(pnr.pnr - pnr.prr)} recuperate</span></div></div></div></section>
   <section class="sec"><h2>Dettaglio permessi</h2><p class="muted">Modifica i maturati (diritti dell'anno; ferie AP = residuo degli anni precedenti), gli utilizzi non registrati nei mesi e la rettifica per allinearti a SIBAR.</p>
@@ -1158,7 +1165,7 @@ async function calcolaTuttiSIMR(soloMancanti) {
         if (!b) { tab[x] = { km: null, luogo: "non trovata: scrivi i km a mano", auto: true }; ko++; continue; }
         const k = await kmTra(a, b);
         if (!k) { tab[x] = { km: null, luogo: "nessun percorso stradale", auto: true }; ko++; continue; }
-        tab[x] = { km: k.km, luogo: (b.esatto ? "" : "≈ località: ") + b.nome.split(",").slice(0, 3).join(","), auto: true }; ok++;
+        tab[x] = { km: k.km, luogo: (b.esatto ? "" : "≈ ") + b.nome.split(",")[0], auto: true }; ok++;
         await pausa(300);
       } catch (e) { tab[x] = { km: null, luogo: "errore: " + (e.message || e), auto: true }; ko++; }
       if (i % 5 === 4) { markYear(); }
@@ -1172,9 +1179,9 @@ async function calcolaTuttiSIMR(soloMancanti) {
 function simrTabellaHtml(st) {
   const tab = st.params.KmSIMR || {}, n = (window.SIMR || []).filter((x) => tab[x] && tab[x].km !== null && tab[x].km !== undefined).length;
   return `<section class="sec" id="simrSec"><h2>Distanze dalla sede alle opere SIMR</h2>
-  <p class="muted">Km di sola andata dalla ${esc(sedeKm(st))} a ogni opera, sulla strada più breve tra i percorsi proposti da OpenStreetMap. Scegliendo l'opera come destinazione di una trasferta i km si compilano da soli. Le voci con «≈» sono misurate sulla località o sul lago più vicino: controllale e correggi il numero se serve.</p>
+  <p class="muted">Km di sola andata dalla sede ENAS di Cagliari, sul percorso più breve. Scegliendo l'opera come destinazione i km si compilano da soli. «≈» = misurata sulla località vicina: controlla il numero.</p>
   <p style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><button class="btn pri" data-act="simrtutte">Calcola tutte le distanze (circa 3–5 minuti)</button><button class="btn" data-act="simrmancanti">Calcola solo le mancanti</button><button class="btn" data-act="simrcopia">Copia la tabella per Excel</button><span class="muted" id="simrProg">${n} di ${(window.SIMR || []).length} distanze presenti</span></p>
-  <div class="scroll" style="max-height:420px"><table class="t"><thead><tr><th style="text-align:left">Opera</th><th>Km</th><th style="text-align:left">Trovata come</th></tr></thead><tbody>
+  <div class="scroll" style="max-height:420px"><table class="t"><thead><tr><th style="text-align:left">Opera</th><th>Km</th><th style="text-align:left">Punto sulla mappa</th></tr></thead><tbody>
   ${(window.SIMR || []).map((x) => { const v = tab[x] || {}; return `<tr><td style="text-align:left">${esc(x)}</td><td><input data-ks="${esc(x)}" inputmode="numeric" style="width:70px" value="${v.km ?? ""}" aria-label="Km ${esc(x)}"></td><td style="text-align:left" class="muted">${esc(v.luogo || (v.km !== undefined && v.km !== null ? "inserita a mano" : ""))}</td></tr>`; }).join("")}
   </tbody></table></div></section>`;
 }
@@ -1194,10 +1201,10 @@ async function calcolaKm(d) {
     const km = k.km;
     const gg = (mm.giorni[d] = mm.giorni[d] || {});
     kmCache[kmKey(sede, dest)] = km; try { localStorage.setItem("cartellino-km", JSON.stringify(kmCache)); } catch (e) {}
-    gg.Tkm = km; gg.TkmInfo = `${km} km di sola andata da ${sede.replace(/^ENAS,\s*/i, "sede ENAS, ")}, il più corto di ${j.routes.length} ${j.routes.length === 1 ? "percorso" : "percorsi"} (${b.nome.split(",").slice(0, 3).join(",")})`;
+    gg.Tkm = km; gg.TkmInfo = `${km} km, sola andata dalla sede, percorso più breve`;
     tocca(mm, d); markMonth(VIEW.m); store.nuovo = false;
     refreshMonth(); disegnaPannello(true);
-    note(`Trasferta del ${d}: ${km} km dalla sede (strada più breve tra quelle proposte).`);
+    note(`Trasferta del ${d}: ${km} km dalla sede (percorso più breve).`);
   } catch (e) {
     msg("Calcolo dei km non riuscito: " + (e.message || e) + ". Controlla la connessione oppure scrivi i km a mano.", true);
   }
@@ -1377,7 +1384,7 @@ function stampaMese() {
       <td>${sap ? sgn(sapTot) : ""}</td><td>${sap && diff ? sgn(diff) : sap ? "=" : ""}</td><td>${r.buono ? "✔" : ""}</td><td class="l n">${note}</td></tr>`;
   }).join("");
   const MO = E.calcMonte(st, Y, m);
-  const monte = ["FAP", "FER", "FEO", "FSO", "GRA", "PEP", "ASS", "HGG", "ORS", "BOR", "PNR"].filter((c) => MO[c]).map((c) => { const r = MO[c]; const br = (st.codes.find((k) => k.cod === c) || {}).breve || r.des; return `<tr><td class="l">${c} – ${esc(br)}</td><td>${dec(r.H)}</td><td>${dec(r.J)}</td><td>${dec(r.K)}</td><td><b>${dec(r.L)}</b></td><td class="l">${esc(r.uni)}</td></tr>`; }).join("");
+  const monte = ["FAP", "FER", "FEO", "FSO", "GRA", "PEP", "ASS", "HGG", "ORS", "BOR", "PNR"].filter((c) => MO[c]).map((c) => { const r = MO[c]; const br = (st.codes.find((k) => k.cod === c) || {}).breve || r.des; return `<tr><td class="l">${c} – ${esc(br)}</td><td>${dec(r.H)}</td><td>${r.uni === "ore" ? hmDec(r.J) : dec(r.J)}</td><td>${r.uni === "ore" ? hmDec(r.K) : dec(r.K)}</td><td><b>${r.uni === "ore" ? hmDec(r.L) : dec(r.L)}</b></td><td class="l">${esc(r.uni)}</td></tr>`; }).join("");
   const ora = new Date().toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" });
   let el = $("#stampa"); if (!el) { el = document.createElement("div"); el.id = "stampa"; document.body.append(el); }
   el.innerHTML = `<header><h1>Cartellino presenze – ${MESI[m - 1]} ${st.anno}</h1><p>Rientri: ${esc(st.mesi[m].rientri)} · dovuto ${E.tm(st.params.DovutoMe)} nei giorni di rientro, ${E.tm(s.dovNR)} negli altri${nSap ? ` · confronto con SAP su ${nSap} giorni: ${nDiff ? `<b>${nDiff} ${nDiff === 1 ? "differenza" : "differenze"}</b>` : "nessuna differenza"}` : " · saldi SAP non presenti (importa il PDF SAP del mese per il confronto)"}</p></header>
