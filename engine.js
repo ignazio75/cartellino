@@ -181,6 +181,8 @@
       const u = max(J, J + dov - macc + integra);
       uscitaPrevista = u > P.UscitaMax ? null : u;
     }
+    /* permesso a ore previsto nel pomeriggio con la giornata ancora aperta (solo entrata): si esce all'inizio del permesso */
+    if (uscitaPrevista !== null && OG && FG && has(H) && F > H && ![I, J, K, L, M, Nn, O].some(has)) uscitaPrevista = max(F, uscitaPrevista - perm);
     const sett = Math.floor((d + weekday(y, m, 1) - 2) / 7) + 1;
     const res = { d, gg, ggNome: GG[gg - 1], fest, rie, dov, D, Dauto: auto && D !== "", tipo, b: blk, bt, g: [g1, g2, g3], p, pausa, up, rp, pausav, ritin, rit, giust, mdov, pdov,
       ba, adgman, pnrman, ovl, perm, permLordo, serCutM, oltreCod, serCut, serOltre, adgt, pnr, usog, usom, X, xu, prima, pnrLungo, pausaPNR, cov, permX, pnrX, adgX, wnp, npm, npsap, t15, tagl, matt, pom, defp, extra, attivo, macc, sm, sp, sg,
@@ -207,6 +209,8 @@
     if (r.pnr > 180) a.push("PNR oltre 3 ore giornaliere");
     if (r.tipo === "GO" && r.perm % 60 > 0) a.push("GRA a ore: solo ore intere");
     if (r.perm > 0) a.push(`${r.D} ${hm(r.perm)}`);
+    else if ((r.tipo === "O" || r.tipo === "GO") && !r.giust && r.inp && r.inp.F === undefined && r.inp.H !== undefined && ["H","I","J","K","L","M","N","O"].filter((f) => r.inp[f] !== undefined).length % 2 === 1)
+      a.push(`${r.D} senza orario: con la giornata aperta indica dalle/alle (es. 14:30–18:19) perché sia scalato dal monte ore`);
     (r.X || []).forEach((x, k) => { if (x.tipo === "?") a.push(`Codice ${x.D} non in tabella`); else if (x.OG) a.push(`${x.D} ${hm(r.xu[k].min)}`); });
     if (r.tipo === "?") a.push("Codice non in tabella");
     if (r.npsap > 0) a.push(`⚠ DIFFERENZA SAP: ${hm(r.npsap)} lavorate dopo le 15:00 senza pausa, contate dal file ma non da SAP – segnalare all'ufficio personale`);

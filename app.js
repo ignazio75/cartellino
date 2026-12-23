@@ -393,7 +393,7 @@ function monthView(st, Y, m) {
       <div><b id="kPre">${hm(s.prest)}</b><span>ore timbrate</span></div>
       <div><b id="kBuo">${s.buoni}</b><span>buoni pasto</span></div>
       <div><b id="kPrev">${s.prev ? hm(s.prev) : "0.00"}</b><span>saldo negativo mese prima</span></div>
-      <div><b id="kStr">${hm(s.str)}</b><span>straordinario (ore.minuti) · in busta paga di ${bustaDi(st.anno, m)}: <strong id="kStrD">${oreDec(s.str)}</strong> ore decimali</span></div>
+      <div class="strbp"><b id="kStr">${hm(s.str)}</b><span>straordinario (ore.minuti)</span><em>💶 in busta paga di ${bustaDi(st.anno, m)}:<br><strong id="kStrD">${oreDec(s.str)}</strong> ore decimali</em></div>
       <div><b id="kPnr">${hm(s.prr)}</b><span>PNR da recuperare</span></div>
       <div class="wide"><span>giorni di rientro</span>${rientriPicker("m" + m, mm.rientri)}</div>
       <div style="grid-column:1 / -1"><span>ore in banca ore (h:mm)</span><input id="banca" class="tm" inputmode="numeric" placeholder="0:00" value="${mm.banca ? E.tm(mm.banca) : ""}" aria-label="Ore da trasferire in banca ore"></div>
@@ -954,7 +954,7 @@ function yearViewBase(st, Y) {
 const CARDS = [["FAP", "Ferie anni precedenti"], ["FER", "Ferie anno corrente"], ["FEO", "Ferie ad ore"], ["FSO", "Festività soppresse"], ["GRA", "Gravi motivi di famiglia"], ["PEP", "Esigenze personali"], ["ASS", "Assemblea sindacale"], ["ORS", "Organismi scolastici"], ["HGG", "Permesso L. 104/92 (mese)"], ["BOR", "Banca ore"]];
 let monteMese = null;
 /* monte ore: per le voci in ore mostra ore.minuti e, tra parentesi, le ore decimali da confrontare con busta paga/SIBAR */
-const hmDec = (x) => { if (x === null || x === undefined || x === "") return "—"; const v = Number(x) || 0; return `${hm(Math.round(v * 60))} <span class="muted dec">(${dec(v)})</span>`; };
+const hmDec = (x) => (x === null || x === undefined || x === "" ? "—" : dec(x));
 function monteView(st, Y) {
   const sel = $("#monteMese"); if (sel) monteMese = +sel.value;
   const MM = monteMese || Y.meseRif, MO = E.calcMonte(st, Y, MM);
@@ -963,8 +963,7 @@ function monteView(st, Y) {
     const r = MO[c]; if (!r) return "";
     const ore = r.uni === "ore", pct = r.H ? Math.min(100, Math.max(0, (r.K / r.H) * 100)) : 0;
     const fin = r.L !== null && ((r.H > 0 && r.L <= 0.004) || r.L < -0.004);
-    return `<div class="card${c === "FER" || c === "FAP" ? " key" : ""}${fin ? " esaurito" : ""}"><h3>${esc(t)}</h3><div class="v">${r.L === null ? "—" : ore ? hm(Math.round(r.L * 60)) : dec(r.L)} <small style="font-size:15px;font-weight:600">${ore ? "ore residue" : "giorni residui"}</small></div>
-      ${ore && r.L !== null ? `<div class="muted dec">= ${dec(r.L)} ore decimali</div>` : ""}
+    return `<div class="card${c === "FER" || c === "FAP" ? " key" : ""}${fin ? " esaurito" : ""}"><h3>${esc(t)}</h3><div class="v">${r.L === null ? "—" : dec(r.L)} <small style="font-size:15px;font-weight:600">${ore ? "ore residue" : "giorni residui"}</small></div>
       <div class="bar"><i style="width:${pct}%"></i></div><div class="ft"><span>${ore ? hmDec(r.K) : dec(r.K)} ${ore ? "utilizzate" : "utilizzati"}</span><span>${ore ? hmDec(r.H) : dec(r.H)} ${c === "BOR" ? "accantonate" : ore ? "maturate" : "maturati"}</span></div></div>`;
   };
   const rows = Object.values(MO).map((r) => {
@@ -975,7 +974,7 @@ function monteView(st, Y) {
   }).join("");
   return `<section class="sec"><div style="display:flex;flex-wrap:wrap;gap:12px;align-items:end;justify-content:space-between"><h2 style="margin:0">Il mio monte ore – fine ${MESI[MM - 1].toLowerCase()} ${st.anno}</h2>
     <label class="muted">Situazione a fine mese <select id="monteMese" class="btn">${MESI.map((n, i) => `<option value="${i + 1}"${i + 1 === MM ? " selected" : ""}>${n}</option>`).join("")}</select></label></div>
-    <p class="muted">Le ferie godute fino a ${MESI[(st.params.MeseLimiteAP || 6) - 1].toLowerCase()} scalano prima le ferie degli anni precedenti, poi quelle dell'anno. Le ore sono in ore.minuti (3.49 = 3 ore e 49 minuti) e tra parentesi in ore decimali (3,82), come in busta paga e in SIBAR; i giorni restano in giorni.</p>
+    <p class="muted">Le ferie godute fino a ${MESI[(st.params.MeseLimiteAP || 6) - 1].toLowerCase()} scalano prima le ferie degli anni precedenti, poi quelle dell'anno.</p>
     <div class="cards">${CARDS.map(([c, t]) => card(c, t)).join("")}
     <div class="card"><h3>PNR da recuperare (${MESI[MM - 1].toLowerCase()})</h3><div class="v">${hm(pnr.prr)} <small style="font-size:15px;font-weight:600">ore</small></div><div class="ft"><span>${hm(pnr.pnr)} usate nel mese</span><span>${hm(pnr.pnr - pnr.prr)} recuperate</span></div></div></div></section>
   <section class="sec"><h2>Dettaglio permessi</h2><p class="muted">Modifica i maturati (diritti dell'anno; ferie AP = residuo degli anni precedenti), gli utilizzi non registrati nei mesi e la rettifica per allinearti a SIBAR.</p>
