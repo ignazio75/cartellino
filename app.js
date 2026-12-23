@@ -140,6 +140,7 @@ function route() {
   let v = "anno", m = 0;
   const i = MESI.findIndex((x) => x.toLowerCase() === h);
   if (i >= 0) { v = "mese"; m = i + 1; } else if (h === "monte-ore") v = "monte"; else if (h === "parametri") v = "param";
+  else if (h === "trasferte" || h.startsWith("trasferte-")) { v = "trasf"; const j = MESI.findIndex((x) => "trasferte-" + x.toLowerCase() === h); const t = oggi(); m = j >= 0 ? j + 1 : VIEW.m || (cur().anno === t.y ? t.m : 1); }
   else if (!h) { const Y = E.calcYear(cur()), t = oggi(); if (store.nuovo && !Y.months.some((r) => r.sum.compilato)) v = "anno"; else if (cur().anno === t.y) { v = "mese"; m = t.m; } else if (Y.months.some((r) => r.sum.compilato)) { v = "mese"; m = Y.meseRif; } }
   render(v, m);
 }
@@ -152,7 +153,7 @@ function renderTop(Y) {
   sel.innerHTML = `<option value="${mn - 1}">${mn - 1} – nuovo</option>` + anni.map((a) => `<option value="${a}"${a === store.current ? " selected" : ""}>${a}</option>`).join("") + `<option value="${mx + 1}">${mx + 1} – nuovo</option>`;
   const t = [["anno", "Anno", VIEW.v === "anno"]].concat(MESI.map((n, i) => [slug(i + 1), n.slice(0, 3), VIEW.v === "mese" && VIEW.m === i + 1, Y.months[i].sum.compilato]));
   $("#tabs").innerHTML = t.map(([h, l, on, done]) => `<a href="#${h}"${on ? ' aria-current="page"' : ""}${done ? ' class="done"' : ""}>${l}</a>`).join("") +
-    `<span class="sep"></span><a href="#monte-ore"${VIEW.v === "monte" ? ' aria-current="page"' : ""}>Monte ore</a><a href="#parametri"${VIEW.v === "param" ? ' aria-current="page"' : ""}>Parametri</a>`;
+    `<span class="sep"></span><a href="#trasferte"${VIEW.v === "trasf" ? ' aria-current="page"' : ""}>Trasferte</a><a href="#monte-ore"${VIEW.v === "monte" ? ' aria-current="page"' : ""}>Monte ore</a><a href="#parametri"${VIEW.v === "param" ? ' aria-current="page"' : ""}>Parametri</a>`;
   const a = $("#tabs a[aria-current]"); if (a) a.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
@@ -166,6 +167,7 @@ function render(v, m) {
   if (store.nuovo && !Y.months.some((r) => r.sum.compilato) && v === "anno") { el.innerHTML = emptyView(); return; }
   if (v === "mese") el.innerHTML = monthView(st, Y, m);
   else if (v === "monte") el.innerHTML = monteView(st, Y);
+  else if (v === "trasf") el.innerHTML = trasfView(st, Y, m);
   else if (v === "param") el.innerHTML = paramView(st);
   else el.innerHTML = yearView(st, Y);
   document.body.classList.toggle("u2", UI2()); if (UI2()) u2Nav(); else { const nv = document.getElementById("u2nav"); if (nv) nv.remove(); }
@@ -348,6 +350,18 @@ function bustaQuiHtml(st, Y, m) {
   return `<p class="msg" style="margin:10px 0">Nella busta paga di ${MESI[m - 1].toLowerCase()} arrivano le trasferte di ${MESI[m - 3].toLowerCase()}: <b>${eu(c.totale)}</b>${c.pasto ? ` (indennità ${eu(c.tot)} + rimborso pasti ${eu(c.pasto)})` : ""}.</p>`;
 }
 const eur2 = (x) => Math.round(x * 100) / 100;
+/* nel mese solo un rimando: il riquadro completo è nella sezione Trasferte del menu */
+function trasfLink(st, mr, m) {
+  const c = E.calcCompensi(st, mr, m); if (!c.trasf.length) return "";
+  return `<p class="msg trlink"><a href="#trasferte-${slug(m)}"><b>${c.n} ${c.n === 1 ? "trasferta" : "trasferte"}</b> a ${MESI[m - 1].toLowerCase()} · totale ${eu(c.totale)}${c.daLiq > 0 ? ` · da liquidare ${eu(c.daLiq)}` : c.n ? " · ✓ liquidato" : ""} → apri Trasferte</a></p>`;
+}
+function trasfView(st, Y, m) {
+  const tabs = MESI.map((nm, k) => { const c = E.calcCompensi(st, Y.months[k], k + 1); return `<a href="#trasferte-${nm.toLowerCase()}" class="tmese${k + 1 === m ? " on" : ""}"${k + 1 === m ? ' aria-current="true"' : ""}>${nm.slice(0, 3)}${c.n ? `<i>${c.n}</i>` : ""}</a>`; }).join("");
+  const mr = Y.months[m - 1], box = compensiHtml(st, mr, m);
+  return `<section class="sec"><h1 style="margin:0 0 10px">Trasferte ${st.anno}</h1><nav class="tmesi" aria-label="Mese">${tabs}</nav></section>
+  <div id="compBox">${bustaQuiHtml(st, Y, m)}${box || `<section class="sec"><h2>Trasferte di ${MESI[m - 1].toLowerCase()}</h2><p class="muted">Nessuna trasferta. Per inserirla apri il giorno nel mese e scegli «Trasferta» (codice MIS).</p></section>`}</div>
+  ${compAnnoHtml(st, Y)}`;
+}
 function compensiHtml(st, mr, m) {
   const c = E.calcCompensi(st, mr, m);
   if (!c.trasf.length) return "";
@@ -446,7 +460,7 @@ function monthView(st, Y, m) {
   <p class="legend">Dovuto ${E.tm(st.params.DovutoMe)} nei giorni di rientro (${esc(mm.rientri)}), ${E.tm(s.dovNR)} negli altri. Orari: scrivi 8:57 oppure 0857. "Cod." vuoto: se c'è un ritardo l'app mette ADG da sola. Per una trasferta (MIS) con pasto rimborsato spunta "Rimb. pasto".</p>
   </div></div>
   ${UI2() ? u2ConsHtml(st, Y, m) : ""}
-  <div id="compBox">${bustaQuiHtml(st, Y, m)}${compensiHtml(st, mr, m)}</div>
+  <div id="compBox">${bustaQuiHtml(st, Y, m)}${trasfLink(st, mr, m)}</div>
   ${weeksHtml(s)}`;
 }
 function noteSaldo(s, m) {
@@ -488,6 +502,7 @@ function weeksHtml(s) {
   ${w.map(([k, v]) => `<tr><td>${v.da}–${v.a}</td><td>${hm(v.dov)}</td><td>${hm(v.prest)}</td><td class="${v.prest - v.dov < 0 ? "neg" : ""}">${sgn(v.prest - v.dov)}</td></tr>`).join("")}</tbody></table></div></section>`;
 }
 function refreshMonth() {
+  if (VIEW.v === "trasf") { render("trasf", VIEW.m); return; }
   const st = cur(), Y = E.calcYear(st), m = VIEW.m, mr = Y.months[m - 1], s = mr.sum;
   let nAttn = 0;
   for (const r of mr.days) {
@@ -505,7 +520,7 @@ function refreshMonth() {
     const xb = $("#x" + r.d); if (xb) { const tmp3 = document.createElement("div"); tmp3.innerHTML = xbHtml(r); xb.replaceWith(tmp3.firstElementChild); }
   }
   const ki = $("#kIeri"); if (ki) ki.innerHTML = saldoIeriHtml(st, mr, m);
-  const cb = $("#compBox"); if (cb) cb.innerHTML = bustaQuiHtml(st, Y, m) + compensiHtml(st, mr, m);
+  const cb = $("#compBox"); if (cb) cb.innerHTML = bustaQuiHtml(st, Y, m) + trasfLink(st, mr, m);
   $("#kSal").textContent = s.compilato ? sgn(s.sal) : "—"; $("#kSal").parentElement.classList.toggle("neg", s.sal < 0);
   $("#kNote").textContent = noteSaldo(s, m); $("#kDov").textContent = hm(s.dov); $("#kPre").textContent = hm(s.prest);
   $("#kBuo").textContent = s.buoni; $("#kPrev").textContent = s.prev ? hm(s.prev) : "0.00"; { const kl = $("#kStrL"); if (kl) kl.innerHTML = strLinea(st, s, m); const ks = $("#kStr"); if (ks) ks.textContent = hm(s.str); const kd = $("#kStrD"); if (kd) kd.textContent = oreDec(s.str); } $("#kPnr").textContent = hm(s.prr);
@@ -527,7 +542,7 @@ document.addEventListener("change", (ev) => {
     else tab[t.dataset.ks] = { km: Math.round(+v), luogo: "inserita a mano" };
     markYear(); const c = t.closest("tr").lastElementChild; if (c) c.textContent = v === "" ? "" : "inserita a mano"; return;
   }
-  if (t.dataset && t.dataset.d && VIEW.v === "mese") {
+  if (t.dataset && t.dataset.d && (VIEW.v === "mese" || (VIEW.v === "trasf" && /^Tl(iq|[MCGRP])$/.test(t.dataset.f)))) {
     const st = cur(), mm = st.mesi[VIEW.m], d = +t.dataset.d, f = t.dataset.f;
     const tocCodici = /^(D|F|G|R\d+-\d+|X\d[DFG])$/.test(f);
     const primaG = mm.giorni[d] ? clone(mm.giorni[d]) : null, residPrima = tocCodici ? residuiMonte(st, [VIEW.m]) : null;
@@ -943,13 +958,14 @@ DOCK.addEventListener("change", () => { if (VIEW.v !== "mese") return; const dl 
 document.addEventListener("click", (ev) => {
   if (ev.target.closest("#dlg")) return;
   const g = ev.target.closest("[data-giorno]");
+  if (g && VIEW.v === "trasf") { const d = +g.dataset.giorno; location.hash = slug(VIEW.m); setTimeout(() => { if (VIEW.v === "mese") apriGiorno(d); }, 120); return; }
   if (g && VIEW.v === "mese") { if (g.classList.contains("vuoto")) pannelloX[+g.dataset.giorno] = true; apriGiorno(+g.dataset.giorno); return; }
   const td = ev.target.closest("#days td.g");
   if (td && VIEW.v === "mese") apriGiorno(+td.parentElement.id.slice(1));
 });
 
 /* ---------------- vista anno ---------------- */
-function yearView(st, Y) { return yearViewBase(st, Y) + compAnnoHtml(st, Y); }
+function yearView(st, Y) { return yearViewBase(st, Y) + `<p class="msg trlink"><a href="#trasferte"><b>Trasferte e indennità dell'anno</b> → apri Trasferte</a></p>`; }
 function compAnnoHtml(st, Y) {
   const c = Y.months.map((mr) => ({ m: mr.m, c: E.calcCompensi(st, mr, mr.m) })).filter((x) => x.c.trasf.length);
   if (!c.length) return "";
@@ -1802,10 +1818,10 @@ function u2Nav() {
   let n = document.getElementById("u2nav");
   if (!n) { n = document.createElement("nav"); n.id = "u2nav"; n.setAttribute("aria-label", "Sezioni"); document.body.appendChild(n); }
   const v = VIEW.v, t = oggi();
-  const ic = { oggi: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', mese: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16"/>', anno: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>', monte: '<path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6"/>' };
+  const ic = { oggi: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', mese: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16"/>', anno: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>', trasf: '<path d="M3 17h13l3-5h2"/><circle cx="7" cy="18" r="2"/><circle cx="16" cy="18" r="2"/><path d="M5 17V9h8l3 3"/>', monte: '<path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6"/>' };
   const b = (k, l, on, attr) => `<${attr.startsWith("href") ? "a" : "button"} ${attr} class="${on ? "on" : ""}"${on ? ' aria-current="page"' : ""}><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">${ic[k]}</svg>${l}</${attr.startsWith("href") ? "a" : "button"}>`;
   const mOggi = cur() && cur().anno === t.y ? t.m : 1;
-  n.innerHTML = b("oggi", "Oggi", false, 'data-u2nav="oggi" type="button"') + b("mese", "Mese", v === "mese", `href="#${slug(VIEW.v === "mese" ? VIEW.m : mOggi)}"`) + b("anno", "Anno", v === "anno", 'href="#anno"') + b("monte", "Monte ore", v === "monte", 'href="#monte-ore"');
+  n.innerHTML = b("oggi", "Oggi", false, 'data-u2nav="oggi" type="button"') + b("mese", "Mese", v === "mese", `href="#${slug(VIEW.v === "mese" ? VIEW.m : mOggi)}"`) + b("anno", "Anno", v === "anno", 'href="#anno"') + b("trasf", "Trasferte", v === "trasf", 'href="#trasferte"') + b("monte", "Monte ore", v === "monte", 'href="#monte-ore"');
 }
 document.addEventListener("click", (ev) => {
   const a = ev.target.closest("[data-u2nav]"); if (!a) return;
