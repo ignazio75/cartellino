@@ -208,6 +208,9 @@
     if (r.pnr > 0) a.push(`PNR ${hm(r.pnr)} da recuperare entro il mese successivo`);
     if (r.pnr > 180) a.push("PNR oltre 3 ore giornaliere");
     if (r.tipo === "GO" && r.perm % 60 > 0) a.push("GRA a ore: solo ore intere");
+    if ((r.tipo === "O" || r.tipo === "GO") && !["SER", "MIS", "PTC"].includes(r.D) && r.perm === 0 && r.ovl > 0 && r.inp && r.inp.F !== undefined)
+      a.push(`${r.D} ${hhmm(r.inp.F)}–${hhmm(r.inp.G)} coincide con le timbrature: ${hm(r.ovl)} contate come lavorate e non scalate dal monte ore. Se eri in permesso, togli l'entrata/uscita di quelle ore`);
+    (r.xu || []).forEach((u, k) => { const x = (r.inp && r.inp.X || []).filter((x) => x && x.D)[k]; if (x && (u.tipo === "O" || u.tipo === "GO") && !["SER", "MIS", "PTC"].includes(u.D) && u.min === 0 && x.G > x.F) a.push(`${u.D} ${hhmm(x.F)}–${hhmm(x.G)} coincide con le timbrature: non scalato dal monte ore`); });
     if (r.perm > 0) a.push(`${r.D} ${hm(r.perm)}`);
     else if ((r.tipo === "O" || r.tipo === "GO") && !r.giust && r.inp && r.inp.F === undefined && r.inp.H !== undefined && ["H","I","J","K","L","M","N","O"].filter((f) => r.inp[f] !== undefined).length % 2 === 1)
       a.push(`${r.D} senza orario: con la giornata aperta indica dalle/alle (es. 14:30–18:19) perché sia scalato dal monte ore`);
@@ -254,6 +257,8 @@
     sm.sal = sm.ecc - sm.deb + sm.prev;
     sm.banca = min(Math.round(N(mm.banca)), max(0, sm.sal));
     sm.str = max(0, sm.sal) - sm.banca;
+    /* incarico conferito nel mese (spunta manuale): lo straordinario non viene liquidato */
+    sm.incarico = !!mm.incarico; sm.strAzz = sm.incarico ? sm.str : 0; if (sm.incarico) sm.str = 0;
     sm.neg = max(0, -sm.sal);
     sm.adg = S("adgt");
     sm.prr = sm.pnr - min(sm.pnr, max(0, sm.sal + sm.pnr));
@@ -344,10 +349,13 @@
     t.daTimbr = ivl.some((x) => x.uT || x.eT);
     t.pastoEur = t.pasto ? eur(+String(g.Tpasto ?? 0).replace(",", ".") || 0) : 0;
     t.ore = tp(P, "TrasfOreIntere") ? Math.floor(min / 60) : min / 60;
-    if (!t.valida) { t.base = 0; t.rid = 0; t.indTot = 0; t.tot = 0; t.pastoEur = 0; t.totPasto = 0; return t; }
+    t.liq = g.Tliq === true;
+    if (!t.valida) { t.base = 0; t.rid = 0; t.miss = 0; t.eurR = 0; t.eurC = 0; t.eurG = 0; t.indTot = 0; t.tot = 0; t.pastoEur = 0; t.totPasto = 0; return t; }
     t.base = t.tipo === "diaria" ? tp(P, "TrasfDiaria") : eur(t.ore * tp(P, "TrasfOraria"));
     t.rid = t.pasto ? eur(t.base * tp(P, "TrasfRidPasto")) : 0;
-    t.indTot = eur((t.ind.rischio ? tp(P, "IndRischio") : 0) + (t.ind.campagna ? tp(P, "IndCampagna") : 0) + (t.ind.guida ? tp(P, "IndGuida") : 0));
+    t.miss = eur(t.base - t.rid);
+    t.eurR = t.ind.rischio ? tp(P, "IndRischio") : 0; t.eurC = t.ind.campagna ? tp(P, "IndCampagna") : 0; t.eurG = t.ind.guida ? tp(P, "IndGuida") : 0;
+    t.indTot = eur(t.eurR + t.eurC + t.eurG);
     t.tot = eur(t.base - t.rid + t.indTot);
     t.totPasto = eur(t.tot + t.pastoEur);
     return t;
@@ -360,7 +368,7 @@
     const S = (k) => eur(ok.reduce((a, t) => a + t[k], 0));
     const strMin = max(0, mr.sum.str || 0), strEur = eur(strMin / 60 * tp(P, "StraordOrario"));
     return { trasf, n: ok.length, nDiaria: ok.filter((t) => t.tipo === "diaria").length, nOraria: ok.filter((t) => t.tipo === "oraria").length,
-      base: S("base"), rid: S("rid"), ind: S("indTot"), tot: S("tot"), pasto: S("pastoEur"), nPasti: ok.filter((t) => t.pastoEur > 0).length, strMin, strEur, totale: eur(S("tot") + S("pastoEur")) };
+      base: S("base"), rid: S("rid"), miss: S("miss"), eurR: S("eurR"), eurC: S("eurC"), eurG: S("eurG"), nLiq: ok.filter((t) => t.liq).length, liqTot: eur(ok.filter((t) => t.liq).reduce((a, t) => a + t.totPasto, 0)), ind: S("indTot"), tot: S("tot"), pasto: S("pastoEur"), nPasti: ok.filter((t) => t.pastoEur > 0).length, strMin, strEur, totale: eur(S("tot") + S("pastoEur")) };
   }
 
   const api = { calcCompensi, trasfertaGiorno, TRASF_DEF, calcDay, calcMonth, calcYear, calcMonte, hm, hhmm, tm, MESI, GG, daysInMonth, weekday, festivita, dovutoNoRientro, nRientri, easter };

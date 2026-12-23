@@ -346,6 +346,7 @@ function bustaQuiHtml(st, Y, m) {
   if (!c.totale) return "";
   return `<p class="msg" style="margin:10px 0">Nella busta paga di ${MESI[m - 1].toLowerCase()} arrivano le trasferte di ${MESI[m - 3].toLowerCase()}: <b>${eu(c.totale)}</b>${c.pasto ? ` (indennità ${eu(c.tot)} + rimborso pasti ${eu(c.pasto)})` : ""}.</p>`;
 }
+const eur2 = (x) => Math.round(x * 100) / 100;
 function compensiHtml(st, mr, m) {
   const c = E.calcCompensi(st, mr, m);
   if (!c.trasf.length) return "";
@@ -358,17 +359,23 @@ function compensiHtml(st, mr, m) {
     if (t.pastoEur) parti.push(`+ pasto ${eu(t.pastoEur)}`); else if (t.pasto) parti.push('<span class="muted">+ pasto (importo?)</span>');
     return parti.join(" ");
   };
-  const righe = c.trasf.map((t) => `<tr${t.valida ? "" : ' class="muted"'}><td><button class="lnk" data-giorno="${t.d}">${t.d} ${t.gg || ""}</button></td>
-    <td style="text-align:left">${esc(t.dest) || '<span class="muted">—</span>'}${t.km !== null ? ` <span class="muted">· ${t.km} km</span>` : ' <span class="muted">· km?</span>'}</td>
-    <td>${hhmm(t.dalle)}–${hhmm(t.alle)} <span class="muted">(${E.hm(t.min)})</span></td>
-    <td style="text-align:left">${calcolo(t)}</td><td><b>${t.valida ? eu(t.totPasto) : ""}</b></td></tr>`).join("");
-  const dettaglio = c.pasto ? `indennità ${eu(c.tot)} + rimborso pasti ${eu(c.pasto)} · ` : "";
+  const v = (x) => (x ? eu(x) : '<span class="muted">—</span>');
+  const tipoM = (t) => !t.valida ? `<span class="muted">non è trasferta (≤ ${E.hm(P.TrasfMinOre ?? E.TRASF_DEF.TrasfMinOre)} ore)</span>`
+    : `<small class="muted">${t.tipo === "diaria" ? "diaria" : `${t.ore} h × ${eu(P.TrasfOraria ?? E.TRASF_DEF.TrasfOraria)}`}${t.rid ? " −1/3" : ""}</small>`;
+  const righe = c.trasf.map((t) => `<tr class="${t.valida ? "" : "muted"}${t.liq ? " liq" : ""}"><td><button class="lnk" data-giorno="${t.d}">${t.d} ${t.gg || ""}</button></td>
+    <td style="text-align:left">${esc(t.dest) || '<span class="muted">—</span>'}${t.km !== null ? ` <span class="muted">· ${t.km} km</span>` : ' <span class="muted">· km?</span>'}<br><small class="muted">${hhmm(t.dalle)}–${hhmm(t.alle)} (${E.hm(t.min)})</small></td>
+    <td>${t.valida ? `<b>${eu(t.miss)}</b><br>` : ""}${tipoM(t)}</td><td>${v(t.eurC)}</td><td>${v(t.eurG)}</td><td>${v(t.eurR)}</td>
+    <td>${t.pastoEur ? eu(t.pastoEur) : t.pasto && t.valida ? '<span class="muted">importo?</span>' : '<span class="muted">—</span>'}</td>
+    <td><b>${t.valida ? eu(t.totPasto) : ""}</b></td>
+    <td class="ckc">${t.valida ? `<input type="checkbox" data-d="${t.d}" data-f="Tliq" title="Liquidata in busta paga"${t.liq ? " checked" : ""}>` : ""}</td></tr>`).join("");
+  const daLiq = eur2(c.totale - c.liqTot);
   return `<section class="sec comp"><h2>Trasferte di ${MESI[m - 1].toLowerCase()}</h2>
   <p class="compsum"><span><b>${c.n}</b> ${c.n === 1 ? "trasferta" : "trasferte"}${c.n ? ` (${[c.nDiaria ? c.nDiaria + " a diaria" : "", c.nOraria ? c.nOraria + " orari" + (c.nOraria === 1 ? "a" : "e") : ""].filter(Boolean).join(", ")})` : ""}</span>
-  <span>Da liquidare <b>${eu(c.totale)}</b> <span class="muted">${dettaglio}busta paga di ${bustaDi(st.anno, m)}</span></span></p>
-  <div class="scroll"><table class="t"><thead><tr><th>Giorno</th><th style="text-align:left">Destinazione</th><th>Uscita–rientro</th><th style="text-align:left">Calcolo</th><th>Da liquidare</th></tr></thead><tbody>${righe}</tbody>
-  <tfoot><tr><td colspan="4" style="text-align:right">Totale</td><td><b>${eu(c.totale)}</b></td></tr></tfoot></table></div>
-  <p class="muted">Importi lordi indicativi (regole e importi in Parametri). Clicca il giorno per modificare destinazione, km, pasto e indennità.</p></section>`;
+  <span>Totale <b>${eu(c.totale)}</b> <span class="muted">· busta paga di ${bustaDi(st.anno, m)}</span></span>
+  ${c.n ? `<span>${c.nLiq === c.n ? '<b class="ok">✓ tutto liquidato</b>' : `liquidate ${c.nLiq} di ${c.n} · ancora da liquidare <b>${eu(daLiq)}</b>`}</span>` : ""}</p>
+  <div class="scroll"><table class="t ctab"><thead><tr><th>Giorno</th><th style="text-align:left">Destinazione · uscita–rientro</th><th>Indennità di missione</th><th>Indennità di campagna</th><th>Indennità di guida</th><th>Indennità di rischio</th><th>Rimborso pasto</th><th>Totale</th><th title="Spunta quando la trovi in busta paga">Liquidata ✓</th></tr></thead><tbody>${righe}</tbody>
+  <tfoot><tr><td colspan="2" style="text-align:right">Totale del mese</td><td><b>${eu(c.miss)}</b></td><td><b>${eu(c.eurC)}</b></td><td><b>${eu(c.eurG)}</b></td><td><b>${eu(c.eurR)}</b></td><td><b>${eu(c.pasto)}</b></td><td><b>${eu(c.totale)}</b></td><td class="ckc">${c.nLiq}/${c.n}</td></tr></tfoot></table></div>
+  <p class="muted">Importi lordi da confrontare con le voci della busta paga di ${bustaDi(st.anno, m)} (indennità di missione, campagna, guida, rischio). Spunta «Liquidata» quando trovi la trasferta pagata. Clicca il giorno per modificare destinazione, km, pasto e indennità.</p></section>`;
 }
 /* straordinario del mese: ore.minuti e ore decimali come in busta paga (una sola riga, nel riquadro del saldo) */
 function strLinea(st, s, m) {
@@ -393,7 +400,7 @@ function monthView(st, Y, m) {
       <div><b id="kPre">${hm(s.prest)}</b><span>ore timbrate</span></div>
       <div><b id="kBuo">${s.buoni}</b><span>buoni pasto</span></div>
       <div><b id="kPrev">${s.prev ? hm(s.prev) : "0.00"}</b><span>saldo negativo mese prima</span></div>
-      <div class="strbp"><b id="kStr">${hm(s.str)}</b><span>straordinario (ore.minuti)</span><em>💶 in busta paga di ${bustaDi(st.anno, m)}:<br><strong id="kStrD">${oreDec(s.str)}</strong> ore decimali</em></div>
+      <div class="strbp${s.incarico ? " azz" : ""}"><b id="kStr">${hm(s.str)}</b><span>straordinario (ore.minuti)${s.incarico ? ` · <span class="azzn">azzerato per incarico (erano ${hm(s.strAzz)})</span>` : ""}</span>${s.incarico ? "" : `<em>💶 in busta paga di ${bustaDi(st.anno, m)}:<br><strong id="kStrD">${oreDec(s.str)}</strong> ore decimali</em>`}<label class="inc"><input type="checkbox" id="incarico"${s.incarico ? " checked" : ""}> Incarico conferito nel mese: azzera lo straordinario</label></div>
       <div><b id="kPnr">${hm(s.prr)}</b><span>PNR da recuperare</span></div>
       <div class="wide"><span>giorni di rientro</span>${rientriPicker("m" + m, mm.rientri)}</div>
       <div style="grid-column:1 / -1"><span>ore in banca ore (h:mm)</span><input id="banca" class="tm" inputmode="numeric" placeholder="0:00" value="${mm.banca ? E.tm(mm.banca) : ""}" aria-label="Ore da trasferire in banca ore"></div>
@@ -427,6 +434,7 @@ function noteSaldo(s, m) {
   if (!s.compilato) return "Mese non ancora compilato";
   if (s.sal < 0) return `Da recuperare: passa a ${m < 12 ? MESI[m].toLowerCase() : "gennaio"}`;
   if (s.banca > 0) return `${hm(s.banca)} in banca ore`;
+  if (s.incarico && s.sal > 0) return "Straordinario azzerato: incarico nel mese";
   return s.sal > 0 ? "Straordinario da liquidare" : "In pareggio";
 }
 function rowClass(r, x) { return [r.dov === 0 ? "off" : "", x.attn ? "attn" : "", x.grave ? "grave" : "", x.today ? "tod" : "", x.futuro ? "fut" : ""].filter(Boolean).join(" "); }
@@ -531,7 +539,7 @@ document.addEventListener("change", (ev) => {
       delete pannelloX[d];
     }
     else if (f === "P") { if (t.checked) g.P = true; else delete g.P; }
-    else if (f === "Tr" || f === "Tc" || f === "Tg") { if (t.checked) g[f] = true; else delete g[f]; }
+    else if (f === "Tr" || f === "Tc" || f === "Tg" || f === "Tliq") { if (t.checked) g[f] = true; else delete g[f]; }
     else if (f === "Tkm") { const v = String(t.value).trim().replace(",", "."); if (v === "") delete g.Tkm; else if (Number.isNaN(+v) || +v < 0) { t.value = g.Tkm ?? ""; note("Distanza non valida: scrivi i km, ad esempio 95.", true); return; } else g.Tkm = Math.round(+v); delete g.TkmInfo; }
     else if (f === "Tpasto") { const v = String(t.value).trim().replace("€", "").replace(",", "."); if (v === "") delete g.Tpasto; else if (Number.isNaN(+v) || +v < 0) { t.value = g.Tpasto ?? ""; note("Importo del pasto non valido: scrivi ad esempio 12,50.", true); return; } else { g.Tpasto = Math.round(+v * 100) / 100; if (!g.P) { g.P = true; document.querySelectorAll(`[data-d="${d}"][data-f="P"]`).forEach((el) => (el.checked = true)); } } }
     else if (f === "Tdest") {
@@ -567,6 +575,7 @@ document.addEventListener("change", (ev) => {
     return;
   }
   if (t.id === "driveId" && window.Drive) { Drive.setClientId(t.value); note("ID client salvato. Ora tocca «Collega Google Drive»."); return; }
+  if (t.id === "incarico") { const st = cur(), mm = st.mesi[VIEW.m]; if (t.checked) mm.incarico = true; else delete mm.incarico; toccaMese(mm); markMonth(VIEW.m); render("mese", VIEW.m); return; }
   if (t.id === "banca") { const st = cur(), v = toMin(t.value); if (Number.isNaN(v)) { note("Ore non valide: scrivi ad esempio 2:30.", true); return; } st.mesi[VIEW.m].banca = v; toccaMese(st.mesi[VIEW.m]); markMonth(VIEW.m); refreshMonth(); return; }
   if (t.id === "anno") {
     const a = +t.value;
