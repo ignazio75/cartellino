@@ -323,9 +323,12 @@
   }
 
   /* ---------- trasferte (giustificativo MIS) e straordinario in euro ---------- */
-  const TRASF_DEF = { TrasfKm: 80, TrasfDiaria: 42.04, TrasfOraria: 1.24, TrasfMinOre: 240, TrasfRidPasto: 1 / 3, TrasfOreIntere: 1,
+  const TRASF_DEF = { TrasfKm: 80, TrasfDiaria: 42.04, TrasfOraria: null, TrasfMinOre: 240, TrasfRidPasto: 1 / 3, TrasfOreIntere: 1,
     IndRischio: 2.82, IndCampagna: 3.76, IndGuida: 3.76, StraordOrario: 23.6429, SedePartenza: "ENAS, Via Mameli 88, 09123 Cagliari" };
   const tp = (P, k) => (P[k] === undefined || P[k] === null || P[k] === "" ? TRASF_DEF[k] : +P[k]);
+  /* trasferta oraria: 1/24 della diaria intera per ogni ora (42,04 / 24 = 1,7517 €/h), ridotta di 1/3 con il pasto (1,1678 €/h).
+     Verificato sulle buste paga: 14/7 8.30 h → 9 h × 1,1678 = 10,51; marzo 8 h + 11 h = 19 h × 1,1678 = 22,19 */
+  const orariaDi = (P) => { const v = P.TrasfOraria; return v === undefined || v === null || v === "" || +v === 1.24 || !(+v > 0) ? tp(P, "TrasfDiaria") / 24 : +v; };
   const eur = (x) => Math.round(x * 100) / 100;
   function trasfertaGiorno(P, g) {
     if (!g) return null;
@@ -348,16 +351,23 @@
     t.dalle = Math.min(...ivl.map((x) => x.F)); t.alle = Math.max(...ivl.map((x) => x.G));
     t.daTimbr = ivl.some((x) => x.uT || x.eT);
     t.pastoEur = t.pasto ? eur(+String(g.Tpasto ?? 0).replace(",", ".") || 0) : 0;
-    t.ore = tp(P, "TrasfOreIntere") ? Math.floor(min / 60) : min / 60;
-    t.liq = g.Tliq === true;
+    t.ore = tp(P, "TrasfOreIntere") ? Math.floor(min / 60 + 0.5) : min / 60; /* ore intere: da 30 minuti si arrotonda per eccesso */
+    const tutto = g.Tliq === true;
+    t.lq = { M: tutto || g.TlM === true, C: tutto || g.TlC === true, G: tutto || g.TlG === true, R: tutto || g.TlR === true, P: tutto || g.TlP === true };
+    t.liq = false; t.daLiq = 0;
     if (!t.valida) { t.base = 0; t.rid = 0; t.miss = 0; t.eurR = 0; t.eurC = 0; t.eurG = 0; t.indTot = 0; t.tot = 0; t.pastoEur = 0; t.totPasto = 0; return t; }
-    t.base = t.tipo === "diaria" ? tp(P, "TrasfDiaria") : eur(t.ore * tp(P, "TrasfOraria"));
+    t.base = t.tipo === "diaria" ? tp(P, "TrasfDiaria") : eur(t.ore * orariaDi(P));
     t.rid = t.pasto ? eur(t.base * tp(P, "TrasfRidPasto")) : 0;
     t.miss = eur(t.base - t.rid);
     t.eurR = t.ind.rischio ? tp(P, "IndRischio") : 0; t.eurC = t.ind.campagna ? tp(P, "IndCampagna") : 0; t.eurG = t.ind.guida ? tp(P, "IndGuida") : 0;
     t.indTot = eur(t.eurR + t.eurC + t.eurG);
     t.tot = eur(t.base - t.rid + t.indTot);
     t.totPasto = eur(t.tot + t.pastoEur);
+    /* liquidazione: ogni voce si spunta da sola (possono arrivare in buste paga diverse) */
+    const voci = [["M", t.miss], ["C", t.eurC], ["G", t.eurG], ["R", t.eurR], ["P", t.pastoEur]].filter(([, v]) => v > 0);
+    t.daLiq = eur(voci.filter(([k]) => !t.lq[k]).reduce((a, [, v]) => a + v, 0));
+    t.liq = voci.length > 0 && voci.every(([k]) => t.lq[k]);
+    t.liqParz = !t.liq && voci.some(([k]) => t.lq[k]);
     return t;
   }
   function calcCompensi(st, mr, m) {
@@ -368,9 +378,9 @@
     const S = (k) => eur(ok.reduce((a, t) => a + t[k], 0));
     const strMin = max(0, mr.sum.str || 0), strEur = eur(strMin / 60 * tp(P, "StraordOrario"));
     return { trasf, n: ok.length, nDiaria: ok.filter((t) => t.tipo === "diaria").length, nOraria: ok.filter((t) => t.tipo === "oraria").length,
-      base: S("base"), rid: S("rid"), miss: S("miss"), eurR: S("eurR"), eurC: S("eurC"), eurG: S("eurG"), nLiq: ok.filter((t) => t.liq).length, liqTot: eur(ok.filter((t) => t.liq).reduce((a, t) => a + t.totPasto, 0)), ind: S("indTot"), tot: S("tot"), pasto: S("pastoEur"), nPasti: ok.filter((t) => t.pastoEur > 0).length, strMin, strEur, totale: eur(S("tot") + S("pastoEur")) };
+      base: S("base"), rid: S("rid"), miss: S("miss"), eurR: S("eurR"), eurC: S("eurC"), eurG: S("eurG"), nLiq: ok.filter((t) => t.liq).length, liqTot: eur(ok.reduce((a, t) => a + t.totPasto - t.daLiq, 0)), daLiq: S("daLiq"), ind: S("indTot"), tot: S("tot"), pasto: S("pastoEur"), nPasti: ok.filter((t) => t.pastoEur > 0).length, strMin, strEur, totale: eur(S("tot") + S("pastoEur")) };
   }
 
-  const api = { calcCompensi, trasfertaGiorno, TRASF_DEF, calcDay, calcMonth, calcYear, calcMonte, hm, hhmm, tm, MESI, GG, daysInMonth, weekday, festivita, dovutoNoRientro, nRientri, easter };
+  const api = { orariaDi, calcCompensi, trasfertaGiorno, TRASF_DEF, calcDay, calcMonth, calcYear, calcMonte, hm, hhmm, tm, MESI, GG, daysInMonth, weekday, festivita, dovutoNoRientro, nRientri, easter };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Engine = api;
 })(typeof window !== "undefined" ? window : globalThis);

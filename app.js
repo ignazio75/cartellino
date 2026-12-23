@@ -157,7 +157,7 @@ function renderTop(Y) {
 }
 
 function render(v, m) {
-  { const st0 = cur(); if (st0 && st0.params && +st0.params.TrasfDiaria === 38.81) { st0.params.TrasfDiaria = 42.04; markYear(); } }
+  { const st0 = cur(); if (st0 && st0.params && +st0.params.TrasfDiaria === 38.81) { st0.params.TrasfDiaria = 42.04; markYear(); } if (st0 && st0.params && +st0.params.TrasfOraria === 1.24) { st0.params.TrasfOraria = null; markYear(); } }
   const sp = document.getElementById("stampa"); if (sp) sp.classList.remove("pronta"); document.body.classList.remove("printing");
   VIEW = { v, m };
   const st = cur(), Y = E.calcYear(st);
@@ -168,6 +168,7 @@ function render(v, m) {
   else if (v === "monte") el.innerHTML = monteView(st, Y);
   else if (v === "param") el.innerHTML = paramView(st);
   else el.innerHTML = yearView(st, Y);
+  document.body.classList.toggle("u2", UI2()); if (UI2()) u2Nav(); else { const nv = document.getElementById("u2nav"); if (nv) nv.remove(); }
   if (v === "mese" && inDock()) {
     const t = oggi(), nd = E.daysInMonth(st.anno, m);
     if (pannello && (pannelloM !== m || pannello > nd)) pannello = 0;
@@ -285,7 +286,7 @@ function trasfBlocco(st, d, i) {
     <p style="margin:6px 0 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn" data-act="calckm" title="Km stradali di sola andata dalla sede, sul percorso più breve">📍 Calcola km</button><span class="muted" id="kmInfo">${i.TkmInfo ? esc(i.TkmInfo) : ""}</span></p>
     <div class="trg"><label class="chk" style="flex-direction:row;align-items:center;color:var(--ink);font-size:14px"><input type="checkbox" data-d="${d}" data-f="P"${i.P ? " checked" : ""}> Pasto da rimborsare</label>
     <label>Importo pasto (€)<input data-d="${d}" data-f="Tpasto" inputmode="decimal" value="${i.Tpasto !== undefined ? String(i.Tpasto).replace(".", ",") : ""}" placeholder="es. 12,50"></label></div>
-    <p class="muted" style="margin:6px 0">Oltre ${pv("TrasfKm")} km: diaria ${eu(pv("TrasfDiaria"))} · fino a ${pv("TrasfKm")} km: ${eu(pv("TrasfOraria"))}/ora · serve più di ${E.hm(pv("TrasfMinOre"))} ore dall'uscita al rientro · pasto rimborsato: −1/3.</p>
+    <p class="muted" style="margin:6px 0">Oltre ${pv("TrasfKm")} km: diaria ${eu(pv("TrasfDiaria"))} · fino a ${pv("TrasfKm")} km: ${eu(E.orariaDi(st.params))}/ora (1/24 della diaria) · serve più di ${E.hm(pv("TrasfMinOre"))} ore dall'uscita al rientro · pasto rimborsato: −1/3.</p>
     ${ck("Tr", "Indennità di rischio", pv("IndRischio"))}${ck("Tc", "Indennità di campagna", pv("IndCampagna"))}${ck("Tg", "Indennità di guida", pv("IndGuida"))}
     <div id="trRes">${trasfRisultato(st, i)}</div></div>`;
 }
@@ -331,7 +332,7 @@ function trasfRisultato(st, i) {
   const t = E.trasfertaGiorno(st.params, i);
   if (!t) return "";
   if (!t.valida) return `<p class="trno">Durata ${E.hm(t.min)}: non supera ${E.hm(st.params.TrasfMinOre ?? E.TRASF_DEF.TrasfMinOre)} ore, nessuna trasferta.</p>`;
-  return `<div class="trok"><div><span>Durata ${hhmm(t.dalle)}–${hhmm(t.alle)}${t.daTimbr ? " (da timbrature)" : " (dalle/alle MIS)"}</span><b>${E.hm(t.min)}</b></div><div><span>${t.tipo === "diaria" ? "Diaria" : `Oraria: ${t.ore} h × ${eu(st.params.TrasfOraria ?? E.TRASF_DEF.TrasfOraria)}`}</span><b>${eu(t.base)}</b></div>
+  return `<div class="trok"><div><span>Durata ${hhmm(t.dalle)}–${hhmm(t.alle)}${t.daTimbr ? " (da timbrature)" : " (dalle/alle MIS)"}</span><b>${E.hm(t.min)}</b></div><div><span>${t.tipo === "diaria" ? "Diaria" : `Oraria: ${t.ore} h × ${eu(E.orariaDi(st.params))}`}</span><b>${eu(t.base)}</b></div>
     ${t.rid ? `<div><span>Riduzione 1/3 (pasto rimborsato)</span><b>− ${eu(t.rid)}</b></div>` : ""}
     <div><span>Indennità</span><b>${eu(t.indTot)}</b></div><div><span>Totale trasferta${t.km === null ? " (km non indicati: calcolata come oraria)" : ""}</span><b>${eu(t.tot)}</b></div>
     ${t.pasto ? `<div><span>Rimborso pasto${t.pastoEur ? "" : " (scrivi l'importo)"}</span><b>${eu(t.pastoEur)}</b></div>` : ""}
@@ -353,7 +354,7 @@ function compensiHtml(st, mr, m) {
   const P = st.params;
   const calcolo = (t) => {
     if (!t.valida) return `<span class="muted">non è trasferta: durata non oltre ${E.hm(P.TrasfMinOre ?? E.TRASF_DEF.TrasfMinOre)} ore</span>`;
-    const parti = [t.tipo === "diaria" ? `diaria ${eu(t.base)}` : `${t.ore} h × ${eu(P.TrasfOraria ?? E.TRASF_DEF.TrasfOraria)}`];
+    const parti = [t.tipo === "diaria" ? `diaria ${eu(t.base)}` : `${t.ore} h × ${eu(E.orariaDi(P))}`];
     if (t.rid) parti.push(`− 1/3 ${eu(t.rid)}`);
     if (t.indTot) parti.push(`+ indennità ${eu(t.indTot)}`);
     if (t.pastoEur) parti.push(`+ pasto ${eu(t.pastoEur)}`); else if (t.pasto) parti.push('<span class="muted">+ pasto (importo?)</span>');
@@ -361,21 +362,25 @@ function compensiHtml(st, mr, m) {
   };
   const v = (x) => (x ? eu(x) : '<span class="muted">—</span>');
   const tipoM = (t) => !t.valida ? `<span class="muted">non è trasferta (≤ ${E.hm(P.TrasfMinOre ?? E.TRASF_DEF.TrasfMinOre)} ore)</span>`
-    : `<small class="muted">${t.tipo === "diaria" ? "diaria" : `${t.ore} h × ${eu(P.TrasfOraria ?? E.TRASF_DEF.TrasfOraria)}`}${t.rid ? " −1/3" : ""}</small>`;
-  const righe = c.trasf.map((t) => `<tr class="${t.valida ? "" : "muted"}${t.liq ? " liq" : ""}"><td><button class="lnk" data-giorno="${t.d}">${t.d} ${t.gg || ""}</button></td>
+    : `<small class="muted">${t.tipo === "diaria" ? "diaria" : `${t.ore} h × ${eu(E.orariaDi(P))}`}${t.rid ? " −1/3" : ""}</small>`;
+  const ck = (t, k, val, extra) => !t.valida ? "" : !(val > 0) ? (extra || '<span class="muted">—</span>')
+    : `<label class="vck${t.lq[k] ? " on" : ""}" title="Spunta quando trovi questa voce in busta paga"><input type="checkbox" data-d="${t.d}" data-f="Tl${k}"${t.lq[k] ? " checked" : ""}><span>${eu(val)}</span></label>${extra || ""}`;
+  const righe = c.trasf.map((t) => `<tr class="${t.valida ? "" : "muted"}${t.liq ? " liq" : t.liqParz ? " liqp" : ""}"><td><button class="lnk" data-giorno="${t.d}">${t.d} ${t.gg || ""}</button></td>
     <td style="text-align:left">${esc(t.dest) || '<span class="muted">—</span>'}${t.km !== null ? ` <span class="muted">· ${t.km} km</span>` : ' <span class="muted">· km?</span>'}<br><small class="muted">${hhmm(t.dalle)}–${hhmm(t.alle)} (${E.hm(t.min)})</small></td>
-    <td>${t.valida ? `<b>${eu(t.miss)}</b><br>` : ""}${tipoM(t)}</td><td>${v(t.eurC)}</td><td>${v(t.eurG)}</td><td>${v(t.eurR)}</td>
-    <td>${t.pastoEur ? eu(t.pastoEur) : t.pasto && t.valida ? '<span class="muted">importo?</span>' : '<span class="muted">—</span>'}</td>
-    <td><b>${t.valida ? eu(t.totPasto) : ""}</b></td>
-    <td class="ckc">${t.valida ? `<input type="checkbox" data-d="${t.d}" data-f="Tliq" title="Liquidata in busta paga"${t.liq ? " checked" : ""}>` : ""}</td></tr>`).join("");
-  const daLiq = eur2(c.totale - c.liqTot);
+    <td>${t.valida ? ck(t, "M", t.miss, `<br>${tipoM(t)}`) : tipoM(t)}</td><td>${ck(t, "C", t.eurC)}</td><td>${ck(t, "G", t.eurG)}</td><td>${ck(t, "R", t.eurR)}</td>
+    <td>${t.pastoEur ? ck(t, "P", t.pastoEur) : t.pasto && t.valida ? '<span class="muted">importo?</span>' : '<span class="muted">—</span>'}</td>
+    <td><b>${t.valida ? eu(t.totPasto) : ""}</b>${t.valida && t.daLiq > 0 && t.daLiq < t.totPasto ? `<br><small class="muted">mancano ${eu(t.daLiq)}</small>` : ""}</td>
+    <td class="ckc">${t.valida ? `<input type="checkbox" data-d="${t.d}" data-f="Tliq" title="Spunta tutte le voci"${t.liq ? " checked" : ""}>${t.liqParz ? '<br><small class="muted">in parte</small>' : ""}` : ""}</td></tr>`).join("");
+  const ok = c.trasf.filter((t) => t.valida), nonL = (k, f) => eur2(ok.filter((t) => !t.lq[k]).reduce((a, t) => a + (t[f] || 0), 0));
+  const daLiq = c.daLiq;
   return `<section class="sec comp"><h2>Trasferte di ${MESI[m - 1].toLowerCase()}</h2>
   <p class="compsum"><span><b>${c.n}</b> ${c.n === 1 ? "trasferta" : "trasferte"}${c.n ? ` (${[c.nDiaria ? c.nDiaria + " a diaria" : "", c.nOraria ? c.nOraria + " orari" + (c.nOraria === 1 ? "a" : "e") : ""].filter(Boolean).join(", ")})` : ""}</span>
   <span>Totale <b>${eu(c.totale)}</b> <span class="muted">· busta paga di ${bustaDi(st.anno, m)}</span></span>
-  ${c.n ? `<span>${c.nLiq === c.n ? '<b class="ok">✓ tutto liquidato</b>' : `liquidate ${c.nLiq} di ${c.n} · ancora da liquidare <b>${eu(daLiq)}</b>`}</span>` : ""}</p>
+  ${c.n ? `<span>${daLiq <= 0 ? '<b class="ok">✓ tutto liquidato</b>' : `liquidati ${eu(c.liqTot)} · ancora da liquidare <b>${eu(daLiq)}</b>`}</span>` : ""}</p>
   <div class="scroll"><table class="t ctab"><thead><tr><th>Giorno</th><th style="text-align:left">Destinazione · uscita–rientro</th><th>Indennità di missione</th><th>Indennità di campagna</th><th>Indennità di guida</th><th>Indennità di rischio</th><th>Rimborso pasto</th><th>Totale</th><th title="Spunta quando la trovi in busta paga">Liquidata ✓</th></tr></thead><tbody>${righe}</tbody>
-  <tfoot><tr><td colspan="2" style="text-align:right">Totale del mese</td><td><b>${eu(c.miss)}</b></td><td><b>${eu(c.eurC)}</b></td><td><b>${eu(c.eurG)}</b></td><td><b>${eu(c.eurR)}</b></td><td><b>${eu(c.pasto)}</b></td><td><b>${eu(c.totale)}</b></td><td class="ckc">${c.nLiq}/${c.n}</td></tr></tfoot></table></div>
-  <p class="muted">Importi lordi da confrontare con le voci della busta paga di ${bustaDi(st.anno, m)} (indennità di missione, campagna, guida, rischio). Spunta «Liquidata» quando trovi la trasferta pagata. Clicca il giorno per modificare destinazione, km, pasto e indennità.</p></section>`;
+  <tfoot><tr><td colspan="2" style="text-align:right">Totale del mese</td><td><b>${eu(c.miss)}</b></td><td><b>${eu(c.eurC)}</b></td><td><b>${eu(c.eurG)}</b></td><td><b>${eu(c.eurR)}</b></td><td><b>${eu(c.pasto)}</b></td><td><b>${eu(c.totale)}</b></td><td class="ckc">${c.nLiq}/${c.n}</td></tr>
+  ${daLiq > 0 ? `<tr class="dal"><td colspan="2" style="text-align:right">Ancora da liquidare</td><td>${eu(nonL("M", "miss"))}</td><td>${eu(nonL("C", "eurC"))}</td><td>${eu(nonL("G", "eurG"))}</td><td>${eu(nonL("R", "eurR"))}</td><td>${eu(nonL("P", "pastoEur"))}</td><td><b>${eu(daLiq)}</b></td><td></td></tr>` : ""}</tfoot></table></div>
+  <p class="muted">Importi lordi da confrontare con le voci della busta paga di ${bustaDi(st.anno, m)} (indennità di missione, campagna, guida, rischio). Spunta ogni importo quando lo trovi in busta paga, anche in mesi diversi; l'ultima colonna spunta tutte le voci della trasferta. Clicca il giorno per modificare destinazione, km, pasto e indennità.</p></section>`;
 }
 /* straordinario del mese: ore.minuti e ore decimali come in busta paga (una sola riga, nel riquadro del saldo) */
 function strLinea(st, s, m) {
@@ -395,7 +400,18 @@ function monthView(st, Y, m) {
       <span class="note" id="kNote">${noteSaldo(s, m)}</span>
       <span class="ieri" id="kIeri">${saldoIeriHtml(st, mr, m)}</span></div>
     ${oggiCard(st, mr, m)}
-    <div class="figs">
+    ${UI2() ? `<div class="figs u2figs">
+      <div class="strbp${s.incarico ? " azz" : ""}"><b id="kStr">${hm(s.str)}</b><span>straordinario (ore.minuti)${s.incarico ? ` · <span class="azzn">azzerato per incarico (erano ${hm(s.strAzz)})</span>` : ""}</span>${s.incarico ? "" : `<em>💶 in busta paga di ${bustaDi(st.anno, m)}:<br><strong id="kStrD">${oreDec(s.str)}</strong> ore decimali</em>`}<label class="inc"><input type="checkbox" id="incarico"${s.incarico ? " checked" : ""}> Incarico conferito nel mese: azzera lo straordinario</label></div>
+      <div><b id="kPnr">${hm(s.prr)}</b><span>PNR da recuperare</span></div>
+      <details class="u2altri"><summary>Altri dati del mese</summary><div class="figs">
+      <div><b id="kDov">${hm(s.dov)}</b><span>ore dovute</span></div>
+      <div><b id="kPre">${hm(s.prest)}</b><span>ore timbrate</span></div>
+      <div><b id="kBuo">${s.buoni}</b><span>buoni pasto</span></div>
+      <div><b id="kPrev">${s.prev ? hm(s.prev) : "0.00"}</b><span>saldo negativo mese prima</span></div>
+      <div class="wide"><span>giorni di rientro</span>${rientriPicker("m" + m, mm.rientri)}</div>
+      <div style="grid-column:1 / -1"><span>ore in banca ore (h:mm)</span><input id="banca" class="tm" inputmode="numeric" placeholder="0:00" value="${mm.banca ? E.tm(mm.banca) : ""}" aria-label="Ore da trasferire in banca ore"></div>
+      </div></details>
+    </div>` : `    <div class="figs">
       <div><b id="kDov">${hm(s.dov)}</b><span>ore dovute</span></div>
       <div><b id="kPre">${hm(s.prest)}</b><span>ore timbrate</span></div>
       <div><b id="kBuo">${s.buoni}</b><span>buoni pasto</span></div>
@@ -405,8 +421,10 @@ function monthView(st, Y, m) {
       <div class="wide"><span>giorni di rientro</span>${rientriPicker("m" + m, mm.rientri)}</div>
       <div style="grid-column:1 / -1"><span>ore in banca ore (h:mm)</span><input id="banca" class="tm" inputmode="numeric" placeholder="0:00" value="${mm.banca ? E.tm(mm.banca) : ""}" aria-label="Ore da trasferire in banca ore"></div>
     </div>
+    `}
   </section>
   <ul class="alerts" id="alerts">${alertsOf(st, s, m)}</ul>
+  ${UI2() ? u2FixHtml(st, mr, m, st8) : ""}
   <div class="mgrid ${vistaPC() === "cal" ? "vcal" : "vtab"}"><aside class="side">${calHtml(st, mr, m, st8)}<section class="dock" id="dock" aria-label="Dettaglio del giorno selezionato"><div id="dockBody"></div></section></aside>
   <div class="mmain">
   <div class="bar2">
@@ -427,6 +445,7 @@ function monthView(st, Y, m) {
   <p class="legend dockhint">Clicca il numero di un giorno (nella tabella o nel calendario) per aprire la finestra del giorno, con il dettaglio, i giustificativi (anche più di uno nello stesso giorno) e come è calcolato il saldo.</p>
   <p class="legend">Dovuto ${E.tm(st.params.DovutoMe)} nei giorni di rientro (${esc(mm.rientri)}), ${E.tm(s.dovNR)} negli altri. Orari: scrivi 8:57 oppure 0857. "Cod." vuoto: se c'è un ritardo l'app mette ADG da sola. Per una trasferta (MIS) con pasto rimborsato spunta "Rimb. pasto".</p>
   </div></div>
+  ${UI2() ? u2ConsHtml(st, Y, m) : ""}
   <div id="compBox">${bustaQuiHtml(st, Y, m)}${compensiHtml(st, mr, m)}</div>
   ${weeksHtml(s)}`;
 }
@@ -539,7 +558,9 @@ document.addEventListener("change", (ev) => {
       delete pannelloX[d];
     }
     else if (f === "P") { if (t.checked) g.P = true; else delete g.P; }
-    else if (f === "Tr" || f === "Tc" || f === "Tg" || f === "Tliq") { if (t.checked) g[f] = true; else delete g[f]; }
+    else if (f === "Tr" || f === "Tc" || f === "Tg") { if (t.checked) g[f] = true; else delete g[f]; }
+    else if (f === "Tliq") { ["TlM", "TlC", "TlG", "TlR", "TlP"].forEach((k) => delete g[k]); if (t.checked) g.Tliq = true; else delete g.Tliq; }
+    else if (/^Tl[MCGRP]$/.test(f)) { if (g.Tliq) { delete g.Tliq; ["TlM", "TlC", "TlG", "TlR", "TlP"].forEach((k) => (g[k] = true)); } if (t.checked) g[f] = true; else delete g[f]; }
     else if (f === "Tkm") { const v = String(t.value).trim().replace(",", "."); if (v === "") delete g.Tkm; else if (Number.isNaN(+v) || +v < 0) { t.value = g.Tkm ?? ""; note("Distanza non valida: scrivi i km, ad esempio 95.", true); return; } else g.Tkm = Math.round(+v); delete g.TkmInfo; }
     else if (f === "Tpasto") { const v = String(t.value).trim().replace("€", "").replace(",", "."); if (v === "") delete g.Tpasto; else if (Number.isNaN(+v) || +v < 0) { t.value = g.Tpasto ?? ""; note("Importo del pasto non valido: scrivi ad esempio 12,50.", true); return; } else { g.Tpasto = Math.round(+v * 100) / 100; if (!g.P) { g.P = true; document.querySelectorAll(`[data-d="${d}"][data-f="P"]`).forEach((el) => (el.checked = true)); } } }
     else if (f === "Tdest") {
@@ -799,10 +820,14 @@ function disegnaPannello(tutto) {
   const Y = E.calcYear(st), mr = Y.months[m - 1], r = mr.days[d - 1], x = stato(st, m, r), i = r.inp || {};
   const nd = mr.days.length;
   const dock = inDock(), body = dock ? $("#dockBody") : $("#dlgBody");
-  if (tutto) {
+  $("#dlg").classList.toggle("u2", !dock && u2Attivo(d));
+  if (tutto && !dock && u2Attivo(d)) {
+    body.innerHTML = u2Html(st, m, d, r, x, i, nd);
+    $("#dlgFoot").innerHTML = `${bottoneCanc(d, "canc", true)}<button class="btn pri" data-act="gchiudi">Fatto</button>`;
+  } else if (tutto) {
     const t = (f, l) => `<label class="pf"><span>${l}</span><input class="tm${i[f] !== undefined ? " v" : ""}" inputmode="numeric" maxlength="5" placeholder="--:--" data-d="${d}" data-f="${f}" value="${hhmm(i[f])}" aria-label="${l} giorno ${d}"></label>`;
     if (dock) document.querySelector(".mgrid").classList.add("aperto");
-    body.innerHTML = `${dock ? `<div class="dtop">${bottoneCanc(d, "canct")}<button class="btn dclose" data-act="dchiudi" aria-label="Chiudi il dettaglio del giorno">✕ Chiudi</button></div>` : ""}<div class="ph"><button class="btn nav" data-act="gprev" aria-label="Giorno precedente" ${d === 1 ? "disabled" : ""}>‹</button>
+    body.innerHTML = `${UI2() && !dock ? '<p class="u2cl top"><button class="lnk" data-u2="semplice">← Torna alla finestra semplice</button></p>' : ""}${dock ? `<div class="dtop">${bottoneCanc(d, "canct")}<button class="btn dclose" data-act="dchiudi" aria-label="Chiudi il dettaglio del giorno">✕ Chiudi</button></div>` : ""}<div class="ph"><button class="btn nav" data-act="gprev" aria-label="Giorno precedente" ${d === 1 ? "disabled" : ""}>‹</button>
       <h2>${["Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato", "Domenica"][r.gg - 1]} ${d} ${MESI[m - 1].toLowerCase()} ${st.anno}</h2>
       <button class="btn nav" data-act="gnext" aria-label="Giorno successivo" ${d === nd ? "disabled" : ""}>›</button></div>
       <p class="muted">${r.dov ? `Dovuto ${hm(r.dov)}${r.rie ? " · giorno di rientro" : ""}` : "Giornata non lavorativa"}${r.fest ? ` · ${esc(r.fest)}` : ""}</p>
@@ -929,9 +954,9 @@ function compAnnoHtml(st, Y) {
   const c = Y.months.map((mr) => ({ m: mr.m, c: E.calcCompensi(st, mr, mr.m) })).filter((x) => x.c.trasf.length);
   if (!c.length) return "";
   const T = (k) => c.reduce((a, x) => a + x.c[k], 0);
-  return `<section class="sec comp"><h2>Trasferte nell'anno</h2><div class="scroll"><table class="t"><thead><tr><th>Mese</th><th>In busta paga</th><th>Trasferte</th><th>Indennità</th><th>Rimborso pasti</th><th>Da liquidare</th></tr></thead><tbody>
-  ${c.map((x) => `<tr><td><a href="#${slug(x.m)}">${MESI[x.m - 1]}</a></td><td>${bustaDi(st.anno, x.m)}</td><td>${x.c.n}${x.c.nDiaria ? ` <span class="muted">(${x.c.nDiaria} a diaria)</span>` : ""}</td><td>${eu(x.c.tot)}</td><td>${eu(x.c.pasto)}</td><td><b>${eu(x.c.totale)}</b></td></tr>`).join("")}</tbody>
-  <tfoot><tr><td>Totale</td><td></td><td>${T("n")}</td><td>${eu(T("tot"))}</td><td>${eu(T("pasto"))}</td><td><b>${eu(T("totale"))}</b></td></tr></tfoot></table></div>
+  return `<section class="sec comp"><h2>Trasferte nell'anno</h2><div class="scroll"><table class="t"><thead><tr><th>Mese</th><th>In busta paga</th><th>Trasferte</th><th>Indennità</th><th>Rimborso pasti</th><th>Totale</th><th>Ancora da liquidare</th></tr></thead><tbody>
+  ${c.map((x) => `<tr><td><a href="#${slug(x.m)}">${MESI[x.m - 1]}</a></td><td>${bustaDi(st.anno, x.m)}</td><td>${x.c.n}${x.c.nDiaria ? ` <span class="muted">(${x.c.nDiaria} a diaria)</span>` : ""}</td><td>${eu(x.c.tot)}</td><td>${eu(x.c.pasto)}</td><td><b>${eu(x.c.totale)}</b></td><td>${x.c.n ? (x.c.daLiq > 0 ? eu(x.c.daLiq) : '<b class="okv">✓ liquidato</b>') : ""}</td></tr>`).join("")}</tbody>
+  <tfoot><tr><td>Totale</td><td></td><td>${T("n")}</td><td>${eu(T("tot"))}</td><td>${eu(T("pasto"))}</td><td><b>${eu(T("totale"))}</b></td><td><b>${eu(T("daLiq"))}</b></td></tr></tfoot></table></div>
   <p class="muted">Le trasferte di un mese sono liquidate nella busta paga di due mesi dopo. Importi lordi indicativi calcolati con i valori in Parametri; fa fede la liquidazione dell'ufficio.</p></section>`;
 }
 function yearViewBase(st, Y) {
@@ -997,8 +1022,8 @@ const PT = [["DovutoStd", "Orario nei giorni senza rientro (con 1 rientro)", "ti
   ["PausaArrotonda", "Arrotonda a 0:30 le pause iniziate entro le", "time"], ["RientroBuono", "Buono pasto con rientro dalle", "time"], ["ExtraBuono", "Buono pasto: ore oltre il dovuto", "time"],
   ["SaldoIniziale", "Saldo negativo da dicembre precedente (minuti)", "num"], ["BancaIniziale", "Banca ore a inizio anno (ore decimali)", "num"], ["MeseLimiteAP", "Ferie AP: si consumano per prime fino al mese", "num"], ["OreGiornoFerie", "Ore di una giornata di ferie (FEO → giorni)", "num"],
   ["GiorniPomNoPausa", "Giorni senza pausa con ore dopo le 15 valide (es. Ve)", "text"],
-  ["TrasfKm", "Trasferte: oltre questi km si paga la diaria", "num"], ["TrasfDiaria", "Diaria trasferta intera (€; con pasto rimborsato si riduce di 1/3: 42,04 → 28,03)", "num"], ["TrasfOraria", "Trasferta oraria: € per ora", "num"],
-  ["TrasfMinOre", "Durata minima della trasferta (deve superarla)", "time"], ["TrasfOreIntere", "Trasferta oraria a ore intere (1 sì, 0 a minuti)", "num"], ["TrasfRidPasto", "Riduzione con pasto rimborsato (0,3333 = 1/3)", "num"],
+  ["TrasfKm", "Trasferte: oltre questi km si paga la diaria", "num"], ["TrasfDiaria", "Diaria trasferta intera (€; con pasto rimborsato si riduce di 1/3: 42,04 → 28,03)", "num"], ["TrasfOraria", "Trasferta oraria: € per ora (vuoto = 1/24 della diaria intera, cioè 1,7517)", "num"],
+  ["TrasfMinOre", "Durata minima della trasferta (deve superarla)", "time"], ["TrasfOreIntere", "Trasferta oraria a ore intere, da 30 minuti per eccesso (1 sì, 0 a minuti)", "num"], ["TrasfRidPasto", "Riduzione con pasto rimborsato (0,3333 = 1/3)", "num"],
   ["IndRischio", "Indennità di rischio per trasferta (€)", "num"], ["IndCampagna", "Indennità di campagna per trasferta (€)", "num"], ["IndGuida", "Indennità di guida per trasferta (€)", "num"],
   ["SedePartenza", "Trasferte: sede da cui calcolare i km (strada più breve)", "text"]];
 function paramView(st) {
@@ -1221,6 +1246,7 @@ async function act(v) {
   if (v === "clearmonth") { if (VIEW.v === "mese") cancellaMese(VIEW.m); else note("Apri prima il mese da cancellare, poi scegli di nuovo «Cancella i dati del mese».", true); return; }
   if (v === "clearyear") { cancellaAnno(); return; }
   if (v === "timbra") { timbraOra(); return; }
+  if (v === "ui") { setUI2(!UI2()); note(UI2() ? "Interfaccia semplice attiva." : "Interfaccia classica attiva.", false, [["Annulla", () => { setUI2(!UI2()); route(); }]]); route(); return; }
   if (v === "drivestop") { if (window.Drive) Drive.scollega(); render("param", 0); return; }
   if (v === "vaioggi") { vaiOggi(); return; }
   if (v === "piugiorni") { codicePiuGiorni(); return; }
@@ -1566,4 +1592,224 @@ setInterval(() => {
   if (!pannello || inDock()) route();
 }, 60000);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && new Date().toDateString() !== giornoVisto) { giornoVisto = new Date().toDateString(); if (!pannello || inDock()) route(); } });
+
+/* Interfaccia semplificata ("nuova"): finestra del giorno a domanda, permesso con orari già compilati,
+   cose da sistemare, consuntivo del mese, barra in basso sul telefono.
+   Caricato prima di app.js: qui solo funzioni e ascoltatori, che usano le variabili di app.js quando vengono chiamati. */
+
+function UI2() { try { return localStorage.getItem("cartellino-ui") !== "classica"; } catch (e) { return true; } }
+function setUI2(on) { try { localStorage.setItem("cartellino-ui", on ? "nuova" : "classica"); } catch (e) {} document.body.classList.toggle("u2", on); }
+const u2scelta = {}, u2bozza = {}, u2classica = {};
+function u2Attivo(d) { return UI2() && !u2classica[d]; }
+
+const U2_SCELTE = [
+  ["normale", "Giornata normale", "Solo timbrature, niente da giustificare", '<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>', "var(--pri)"],
+  ["permesso", "Esco prima / permesso a ore", "PEP, ferie a ore, PNR… orari compilati da soli", '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', "#b45309"],
+  ["trasferta", "Trasferta", "Destinazione, km, pasto e indennità", '<path d="M3 17h13l3-5h2"/><circle cx="7" cy="18" r="2"/><circle cx="16" cy="18" r="2"/><path d="M5 17V9h8l3 3"/>', "var(--grn)"],
+  ["servizio", "Uscita di servizio", "SER: conta come lavoro", '<rect x="4" y="7" width="16" height="12" rx="2"/><path d="M9 7V5h6v2"/>', "#6a5acd"],
+  ["assente", "Assente tutto il giorno", "Ferie, L. 104, malattia… senza orari", '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>', "var(--soft)"],
+];
+const u2Codice = (st, c) => st.codes.find((k) => k.cod === c);
+const u2Tipo = (st, c) => (u2Codice(st, c) || {}).tipo;
+const u2Ore = (st, c) => ["O", "GO", "P"].includes(u2Tipo(st, c)) && c !== "SER" && c !== "MIS";
+function u2Inferisci(st, i) {
+  if (haMIS(i)) return "trasferta";
+  if (i.D === "SER" || (i.X || []).some((x) => x && x.D === "SER")) return "servizio";
+  if (i.D && u2Tipo(st, i.D) === "G") return "assente";
+  if ((i.D && u2Ore(st, i.D)) || (i.X || []).some((x) => x && x.D && u2Ore(st, x.D))) return "permesso";
+  return "normale";
+}
+const u2Ord = ["H", "I", "J", "K", "L", "M", "N", "O"];
+function u2UltimaUscita(i) { const ult = u2Ord.filter((f) => i[f] !== undefined).pop(); return ult && "IKMO".includes(ult) ? i[ult] : undefined; }
+const u2Ora = () => { const n = new Date(); return n.getHours() * 60 + n.getMinutes(); };
+const u2In = (k, l, v, extra) => `<label class="pf"><span>${l}</span><input class="tm u2t${v !== undefined && v !== null ? " v" : ""}" inputmode="numeric" maxlength="5" placeholder="--:--" data-u2f="${k}" value="${hhmm(v)}" ${extra || ""}></label>`;
+
+/* permesso/servizio/trasferta già salvato nel giorno: in D (dalle/alle) o in una riga X */
+function u2Salvato(st, i, filtro) {
+  if (i.D && filtro(i.D)) return { D: i.D, F: i.F, G: i.G, dove: "D" };
+  const k = (i.X || []).findIndex((x) => x && x.D && filtro(x.D));
+  return k >= 0 ? { D: i.X[k].D, F: i.X[k].F, G: i.X[k].G, dove: k } : null;
+}
+function u2Bozza(st, d, r, i, filtro, codDef) {
+  const s = u2Salvato(st, i, filtro), b = (u2bozza[d] = u2bozza[d] || {});
+  if (b.sc !== u2scelta[d]) { b.sc = u2scelta[d]; b.cod = s ? s.D : codDef; b.F = s ? s.F : u2UltimaUscita(i); b.G = s ? s.G : r.uscitaPrevista ?? undefined; b.salvato = !!s; }
+  return b;
+}
+/* anteprima: applica la bozza su una copia e ricalcola giorno e monte ore */
+function u2Anteprima(st, m, d, b, scrivi) {
+  const st2 = clone(st), g = (st2.mesi[m].giorni[d] = st2.mesi[m].giorni[d] || {});
+  scrivi(g, b);
+  const Y2 = E.calcYear(st2), r2 = Y2.months[m - 1].days[d - 1];
+  const Y = E.calcYear(st), M1 = E.calcMonte(st, Y, m), M2 = E.calcMonte(st2, Y2, m);
+  return { r2, prima: M1[b.cod], dopo: M2[b.cod] };
+}
+function u2ScriviOrario(cod) {
+  return (g, b) => {
+    const c = cod || b.cod;
+    const k = (g.X || []).findIndex((x) => x && x.D === c);
+    if (g.D === c || !g.D || u2Ore(cur(), g.D) && !(cod)) { g.D = c; if (b.F !== undefined) g.F = b.F; else delete g.F; if (b.G !== undefined) g.G = b.G; else delete g.G; }
+    else if (k >= 0) { g.X[k].F = b.F; g.X[k].G = b.G; }
+    else { g.X = (g.X || []).filter(Boolean); g.X.push({ D: c, F: b.F, G: b.G }); }
+  };
+}
+function u2Sovrapposte(i, F, G) {
+  if (F === undefined || G === undefined) return [];
+  return [["H", "I"], ["J", "K"], ["L", "M"], ["N", "O"]].filter(([e, u]) => i[e] !== undefined && i[u] !== undefined && Math.min(G, i[u]) - Math.max(F, i[e]) > 0);
+}
+function u2Cosa(st, a, b, cod, etich) {
+  const r2 = a.r2, des = (u2Codice(st, cod) || {}).breve || cod;
+  const mo = a.prima && a.dopo && a.prima.L !== null && a.dopo.L !== null;
+  const pct = mo && a.dopo.H ? Math.max(0, Math.min(100, (a.dopo.L / a.dopo.H) * 100)) : 0;
+  const fin = mo && a.dopo.L < -0.004;
+  return `<div class="u2cosa"><b class="u2h">Cosa succede</b>
+    <div class="u2two"><div><span>${etich}</span><b>${hm(r2.perm + (r2.xu || []).filter((u) => u.D === cod).reduce((s, u) => s + u.min, 0))} ore</b></div><div><span>Saldo del giorno</span><b class="${r2.sg < 0 ? "neg" : ""}">${r2.sg ? sgn(r2.sg) : "0.00"}</b></div></div>
+    ${mo ? `<div class="u2mo${fin ? " fin" : ""}"><span>${esc(des)}</span><span><b>${dec(a.prima.L)}</b> → <b>${dec(a.dopo.L)}</b> ${a.dopo.uni === "ore" ? "ore" : "giorni"}</span></div><div class="bar"><i style="width:${pct}%"></i></div>${fin ? '<p class="u2err">Supera il monte ore: non verrà salvato.</p>' : ""}` : ""}</div>`;
+}
+function u2PannelloOrario(st, m, d, r, i, x, cfg) {
+  const b = u2Bozza(st, d, r, i, cfg.filtro, cfg.codDef);
+  if (!b.cod) b.cod = cfg.codDef;
+  const chips = cfg.chips ? `<div class="u2l">${cfg.chipsLabel}</div><div class="u2chips">${cfg.chips.map((c) => `<button class="u2chip" data-u2="cod" data-c="${esc(c)}" aria-pressed="${b.cod === c}">${esc(c)}${(u2Codice(st, c) || {}).breve && !(u2Codice(st, c).breve.startsWith(c)) ? " · " + esc(u2Codice(st, c).breve) : ""}</button>`).join("")}
+    <select class="u2altri" data-u2sel="cod" aria-label="Altri codici"><option value="">Altri codici…</option>${st.codes.filter((c) => cfg.filtro(c.cod) && !cfg.chips.includes(c.cod)).map((c) => `<option value="${esc(c.cod)}"${b.cod === c.cod ? " selected" : ""}>${esc(c.cod)} – ${esc(c.des)}</option>`).join("")}</select></div>` : "";
+  const sov = u2Sovrapposte(i, b.F, b.G);
+  const ok = b.cod && b.F !== undefined && b.G !== undefined && b.G > b.F;
+  const a = ok ? u2Anteprima(st, m, d, b, u2ScriviOrario(cfg.cod)) : null;
+  return `${chips}
+    <div class="u2box"><div class="pts">${u2In("F", cfg.lF, b.F)}${u2In("G", cfg.lG, b.G)}</div>
+    <p class="muted u2hint">${cfg.hint}</p>
+    <div class="u2rap">${x.today ? `<button class="btn" data-u2="adesso">${cfg.adesso}</button>` : ""}${r.uscitaPrevista !== null && r.uscitaPrevista !== undefined && !b.salvato ? `<button class="btn" data-u2="fine">Fino alla fine dell'orario (${hhmm(r.uscitaPrevista)})</button>` : ""}</div></div>
+    ${sov.length ? `<div class="u2warn"><b>Le ore ${hhmm(b.F)}–${hhmm(b.G)} sono anche timbrate.</b> Contano come lavorate e il ${esc(b.cod)} non verrebbe scalato. Le ore di ${cfg.nome} non si timbrano.<button class="btn" data-u2="toglitimbr">Togli le timbrature dentro ${cfg.nome === "permesso" ? "il permesso" : "l'uscita"}</button></div>` : cfg.nota ? `<p class="u2note">${cfg.nota}</p>` : ""}
+    ${a ? u2Cosa(st, a, b, b.cod, cfg.etich) : ""}
+    <div class="u2act">${b.salvato ? `<button class="btn" data-u2="togli">Togli ${cfg.nome === "permesso" ? "il permesso" : cfg.nome === "trasferta" ? "la trasferta" : "l'uscita"}</button>` : ""}<button class="btn pri" data-u2="salva" ${ok ? "" : "disabled"}>${b.salvato ? "Aggiorna" : "Salva"} ${cfg.nome}</button></div>`;
+}
+function u2Html(st, m, d, r, x, i, nd) {
+  const sc = (u2scelta[d] = u2scelta[d] || u2Inferisci(st, i));
+  const t = (f, l) => `<label class="pf"><span>${l}</span><input class="tm${i[f] !== undefined ? " v" : ""}" inputmode="numeric" maxlength="5" placeholder="--:--" data-d="${d}" data-f="${f}" value="${hhmm(i[f])}" aria-label="${l} giorno ${d}"></label>`;
+  const extra = ["L", "M", "N", "O"].some((f) => i[f] !== undefined) || u2bozza["ext" + d];
+  let pan = "";
+  if (!r.dov && sc === "normale") pan = "";
+  else if (sc === "normale") {
+    const cod = i.D || (i.X || []).some((z) => z && z.D);
+    pan = `${cod ? `<div class="u2note">Nel giorno c'è ${esc([i.D, ...(i.X || []).map((z) => z && z.D)].filter(Boolean).join(" + "))}.<button class="btn" data-u2="togli">Togli i giustificativi</button></div>` : ""}
+      <div class="u2l">Uscite durante l'orario</div><div id="gauto">${giustAuto(st, r)}</div>`;
+  } else if (sc === "permesso") {
+    const uso = usoCodici(st), base = ["PEP", "FEO", "PNR", "ASS"].filter((c) => u2Codice(st, c));
+    const piu = st.codes.filter((c) => u2Ore(st, c.cod) && !base.includes(c.cod) && uso[c.cod]).sort((a, b) => uso[b.cod] - uso[a.cod]).slice(0, 2).map((c) => c.cod);
+    pan = u2PannelloOrario(st, m, d, r, i, x, { nome: "permesso", filtro: (c) => u2Ore(st, c), codDef: "PEP", chips: base.concat(piu), chipsLabel: "Che permesso?", lF: "Esco alle", lG: "Permesso fino alle",
+      hint: "Già compilati: dall'ultima uscita alla fine dell'orario dovuto. Cambiali solo se rientri prima o esci a un'altra ora.", adesso: "Esco adesso", etich: "Permesso", nota: "Le ore di permesso non si timbrano: niente entrata e uscita per il permesso." });
+  } else if (sc === "servizio") {
+    pan = u2PannelloOrario(st, m, d, r, i, x, { nome: "uscita di servizio", cod: "SER", filtro: (c) => c === "SER", codDef: "SER", lF: "Esco alle", lG: "Rientro alle",
+      hint: "Massimo 7 ore continue; non serve timbrare l'uscita e il rientro.", adesso: "Esco adesso", etich: "Servizio" });
+  } else if (sc === "trasferta") {
+    if (haMIS(i)) pan = `${trasfBlocco(st, d, i)}<label class="chk"><input type="checkbox" data-d="${d}" data-f="P"${i.P ? " checked" : ""}> Pasto rimborsato</label>
+      <details class="u2orari"><summary>Orari della trasferta</summary>${u2PannelloOrario(st, m, d, r, i, x, { nome: "trasferta", cod: "MIS", filtro: (c) => c === "MIS", codDef: "MIS", lF: "Parto alle", lG: "Rientro alle", hint: "La durata si conta dalla timbratura di uscita a quella di rientro.", adesso: "Parto adesso", etich: "Trasferta" })}</details>`;
+    else pan = u2PannelloOrario(st, m, d, r, i, x, { nome: "trasferta", cod: "MIS", filtro: (c) => c === "MIS", codDef: "MIS", lF: "Parto alle", lG: "Rientro alle",
+      hint: "Dopo il salvataggio scrivi destinazione, km, pasto e indennità.", adesso: "Parto adesso", etich: "Trasferta" });
+  } else if (sc === "assente") {
+    const base = ["FER", "HGG", "MAL", "FSO", "AGL"].filter((c) => u2Codice(st, c));
+    pan = `<div class="u2l">Che giornata?</div><div class="u2chips">${base.map((c) => `<button class="u2chip" data-u2="assente" data-c="${c}" aria-pressed="${i.D === c}">${c} · ${esc((u2Codice(st, c) || {}).breve || "")}</button>`).join("")}
+      <select class="u2altri" data-u2sel="assente" aria-label="Altri codici"><option value="">Altri codici…</option>${st.codes.filter((c) => c.tipo === "G" && !base.includes(c.cod)).map((c) => `<option value="${esc(c.cod)}"${i.D === c.cod ? " selected" : ""}>${esc(c.cod)} – ${esc(c.des)}</option>`).join("")}</select></div>
+      <p class="muted u2hint">Un tocco basta: la giornata vale ${hm(r.dov)} e scala dal monte ore. Le ferie fino a giugno scalano prima quelle degli anni precedenti.</p>
+      ${i.D && u2Tipo(st, i.D) === "G" ? `<div class="u2act"><button class="btn" data-u2="togli">Togli ${esc(i.D)}</button></div>` : ""}`;
+  }
+  return `<div class="ph"><button class="btn nav" data-act="gprev" aria-label="Giorno precedente" ${d === 1 ? "disabled" : ""}>‹</button>
+      <h2>${["Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato", "Domenica"][r.gg - 1]} ${d} ${MESI[m - 1].toLowerCase()} ${st.anno}</h2>
+      <button class="btn nav" data-act="gnext" aria-label="Giorno successivo" ${d === nd ? "disabled" : ""}>›</button></div>
+    <p class="muted">${r.dov ? `Dovuto ${hm(r.dov)}${r.rie ? " · giorno di rientro" : ""}` : "Giornata non lavorativa"}${r.fest ? ` · ${esc(r.fest)}` : ""}</p>
+    <div class="u2grid"><div class="u2col">
+      <div class="pblock"><h3>Timbrature</h3>${x.today && r.dov && !r.giust ? timbraBtn(i) : ""}
+        <div class="pts">${t("H", "Entrata")}${t("I", "Uscita")}${t("J", "Rientro")}${t("K", "Uscita")}${extra ? t("L", "Entrata 3") + t("M", "Uscita 3") + t("N", "Entrata 4") + t("O", "Uscita 4") : ""}</div>
+        ${extra ? "" : '<button class="lnk" data-u2="ext">+ altre timbrature</button>'}</div>
+      <div id="pnRes"></div></div>
+    <div class="u2col">
+      <h3 class="u2q">Com'è andata la giornata?</h3>
+      <div class="u2scelte" role="group" aria-label="Com'è andata la giornata">${U2_SCELTE.map(([k, l, s, ic, col]) => `<button class="u2s" data-u2="scelta" data-s="${k}" aria-pressed="${sc === k}"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="${col}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ic}</svg><span><b>${l}</b><small>${s}</small></span></button>`).join("")}</div>
+      <div class="u2pan">${pan}</div>
+      <p class="u2cl"><button class="lnk" data-u2="classica">Finestra completa (tutti i campi)</button></p>
+    </div></div>`;
+}
+/* salva nel giorno con il controllo del monte ore, poi ridisegna */
+function u2SalvaGiorno(d, fn) {
+  const st = cur(), mm = st.mesi[VIEW.m];
+  const primaG = mm.giorni[d] ? clone(mm.giorni[d]) : null, prima = residuiMonte(st, [VIEW.m]);
+  const g = (mm.giorni[d] = mm.giorni[d] || {});
+  fn(g); tocca(mm, d);
+  if (g.X) { g.X = g.X.filter((z) => z && Object.keys(z).length); if (!g.X.length) delete g.X; }
+  if (!Object.keys(g).length) delete mm.giorni[d];
+  const msg = superamentoMonte(prima, residuiMonte(st, [VIEW.m]));
+  if (msg) { if (primaG) mm.giorni[d] = primaG; else delete mm.giorni[d]; note("Monte ore esaurito. " + msg, true); }
+  markMonth(VIEW.m); store.nuovo = false; refreshMonth();
+  delete u2bozza[d]; delete u2scelta[d];
+  disegnaPannello(true);
+  return !msg;
+}
+function u2Togli(g, filtro) {
+  if (g.D && filtro(g.D)) { delete g.D; delete g.F; delete g.G; }
+  if (g.X) g.X = g.X.filter((z) => z && !(z.D && filtro(z.D)));
+}
+document.addEventListener("click", (ev) => {
+  const a = ev.target.closest("[data-u2]"); if (!a || !pannello) return;
+  const st = cur(), d = pannello, k = a.dataset.u2, b = u2bozza[d] || {};
+  const sc = u2scelta[d], filtro = sc === "servizio" ? (c) => c === "SER" : sc === "trasferta" ? (c) => c === "MIS" : (c) => u2Ore(st, c);
+  if (k === "scelta") { u2scelta[d] = a.dataset.s; disegnaPannello(true); return; }
+  if (k === "ext") { u2bozza["ext" + d] = true; disegnaPannello(true); return; }
+  if (k === "classica") { u2classica[d] = true; disegnaPannello(true); return; }
+  if (k === "semplice") { delete u2classica[d]; disegnaPannello(true); return; }
+  if (k === "cod") { b.cod = a.dataset.c; disegnaPannello(true); return; }
+  if (k === "adesso") { b.F = u2Ora(); disegnaPannello(true); return; }
+  if (k === "fine") { const Y = E.calcYear(st), r = Y.months[VIEW.m - 1].days[d - 1]; if (r.uscitaPrevista !== null) b.G = r.uscitaPrevista; disegnaPannello(true); return; }
+  if (k === "assente") { u2SalvaGiorno(d, (g) => { u2Togli(g, (c) => u2Tipo(st, c) === "G"); g.D = a.dataset.c; delete g.F; delete g.G; }); u2scelta[d] = "assente"; disegnaPannello(true); return; }
+  if (k === "togli") { u2SalvaGiorno(d, (g) => { if (sc === "normale") { delete g.D; delete g.F; delete g.G; delete g.X; } else if (sc === "assente") { delete g.D; } else u2Togli(g, filtro); }); return; }
+  if (k === "toglitimbr") {
+    u2SalvaGiorno(d, (g) => { u2Sovrapposte(g, b.F, b.G).forEach(([e, u]) => { delete g[e]; delete g[u]; }); const v = u2Ord.map((f) => g[f]).filter((z) => z !== undefined); u2Ord.forEach((f) => delete g[f]); u2Ord.slice(0, v.length).forEach((f, j) => (g[f] = v[j])); });
+    u2bozza[d] = b; u2scelta[d] = sc; disegnaPannello(true); return;
+  }
+  if (k === "salva") {
+    const keep = { ...b }, cod = sc === "servizio" ? "SER" : sc === "trasferta" ? "MIS" : null;
+    const ok = u2SalvaGiorno(d, (g) => u2ScriviOrario(cod)(g, keep));
+    if (!ok) { u2bozza[d] = keep; u2scelta[d] = sc; disegnaPannello(true); }
+    else { u2scelta[d] = sc; disegnaPannello(true); note(sc === "trasferta" ? "Trasferta salvata: ora scrivi destinazione e km." : `${sc === "servizio" ? "Uscita di servizio" : keep.cod} salvato.`); }
+  }
+});
+document.addEventListener("change", (ev) => {
+  const t = ev.target; if (!pannello || !t.closest || !t.closest("#dlg")) return;
+  const d = pannello, b = (u2bozza[d] = u2bozza[d] || {});
+  if (t.dataset.u2f) { const v = toMin(t.value); if (Number.isNaN(v)) { note("Orario non valido: scrivi ad esempio 14:30 oppure 1430.", true); return; } b[t.dataset.u2f] = v === null ? undefined : v; disegnaPannello(true); return; }
+  if (t.dataset.u2sel === "cod" && t.value) { b.cod = t.value; disegnaPannello(true); return; }
+  if (t.dataset.u2sel === "assente" && t.value) { const st = cur(), c = t.value; u2SalvaGiorno(d, (g) => { u2Togli(g, (z) => u2Tipo(st, z) === "G"); g.D = c; delete g.F; delete g.G; }); u2scelta[d] = "assente"; disegnaPannello(true); }
+});
+
+/* ---------- mese: cose da sistemare e consuntivo ---------- */
+function u2FixHtml(st, mr, m, st8) {
+  const it = mr.days.map((r, k) => ({ r, x: st8[k] })).filter((o) => o.x.attn);
+  if (!it.length) return `<section class="u2fix ok"><h2>Niente da sistemare</h2><p class="muted">Tutti i giorni passati del mese sono a posto.</p></section>`;
+  return `<section class="u2fix"><h2>${it.length} ${it.length === 1 ? "cosa" : "cose"} da sistemare</h2><div class="u2fixl">${it.slice(0, 12).map(({ r, x }) => {
+    const n = x.note.filter((a) => !INFO(a)); const prima = (n[0] || x.note[0] || "").replace(/^⚠\s*/, "");
+    return `<div class="u2fi${x.grave ? " grave" : ""}"><i></i><div><b>${r.ggNome} ${r.d}</b> · ${esc(prima)}${n.length > 1 ? ` <span class="muted">(+${n.length - 1})</span>` : ""}</div><button class="btn" data-giorno="${r.d}">Apri il giorno</button></div>`;
+  }).join("")}${it.length > 12 ? `<p class="muted">… e altri ${it.length - 12} giorni: usa il filtro «da controllare».</p>` : ""}</div></section>`;
+}
+function u2ConsHtml(st, Y, m) {
+  const mr = Y.months[m - 1], s = mr.sum, c = E.calcCompensi(st, mr, m), MO = E.calcMonte(st, Y, m);
+  const usati = Object.values(MO).filter((r) => r && r.J > 0).map((r) => `${esc(r.cod)} ${dec(r.J)} ${r.uni === "ore" ? "ore" : r.J === 1 ? "g" : "gg"}`);
+  const riga = (l, v, cls) => `<div class="u2r"><span>${l}</span><b class="${cls || ""}">${v}</b></div>`;
+  return `<section class="sec u2cons"><h2>Consuntivo di ${MESI[m - 1].toLowerCase()}</h2><div class="u2cg">
+    <div class="u2cb"><h3>Ore</h3>${riga("Dovute", hm(s.dov))}${riga("Timbrate", hm(s.prest))}${riga("Saldo del mese", s.compilato ? sgn(s.sal) : "—", s.sal < 0 ? "neg" : "")}${riga("Saldo negativo mese prima", s.prev ? hm(s.prev) : "0.00")}${riga("PNR da recuperare · ADG", `${hm(s.prr)} · ${hm(s.adg)}`)}</div>
+    <div class="u2cb bp"><h3>Da trovare in busta paga di ${bustaDi(st.anno, m)}</h3>${riga("Straordinario", s.incarico ? `azzerato (incarico)` : `${oreDec(s.str)} ore decimali`)}${riga(`Trasferte (${c.n})`, eu(c.totale))}${c.n ? riga("Ancora da liquidare", c.daLiq > 0 ? eu(c.daLiq) : "✓ niente") : ""}</div>
+    <div class="u2cb"><h3>Nel mese</h3>${riga("Buoni pasto", s.buoni)}${riga("Permessi usati", usati.length ? usati.join(" · ") : "nessuno")}${riga("Banca ore", hm(s.banca))}${riga("Rientri", esc(st.mesi[m].rientri || ""))}</div>
+  </div></section>`;
+}
+/* barra in basso sul telefono */
+function u2Nav() {
+  let n = document.getElementById("u2nav");
+  if (!n) { n = document.createElement("nav"); n.id = "u2nav"; n.setAttribute("aria-label", "Sezioni"); document.body.appendChild(n); }
+  const v = VIEW.v, t = oggi();
+  const ic = { oggi: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', mese: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16"/>', anno: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>', monte: '<path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6"/>' };
+  const b = (k, l, on, attr) => `<${attr.startsWith("href") ? "a" : "button"} ${attr} class="${on ? "on" : ""}"${on ? ' aria-current="page"' : ""}><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">${ic[k]}</svg>${l}</${attr.startsWith("href") ? "a" : "button"}>`;
+  const mOggi = cur() && cur().anno === t.y ? t.m : 1;
+  n.innerHTML = b("oggi", "Oggi", false, 'data-u2nav="oggi" type="button"') + b("mese", "Mese", v === "mese", `href="#${slug(VIEW.v === "mese" ? VIEW.m : mOggi)}"`) + b("anno", "Anno", v === "anno", 'href="#anno"') + b("monte", "Monte ore", v === "monte", 'href="#monte-ore"');
+}
+document.addEventListener("click", (ev) => {
+  const a = ev.target.closest("[data-u2nav]"); if (!a) return;
+  vaiOggi(); const t = oggi(); setTimeout(() => { if (VIEW.v === "mese" && VIEW.m === t.m && cur().anno === t.y) apriGiorno(t.d); }, 150);
+});
+
 }
