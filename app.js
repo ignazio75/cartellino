@@ -386,7 +386,6 @@ function monthView(st, Y, m) {
     <div class="slab${s.sal < 0 ? " neg" : ""}"><span class="lab">Saldo di ${MESI[m - 1].toLowerCase()} ${st.anno}</span>
       <span class="big" id="kSal">${s.compilato ? sgn(s.sal) : "—"}</span>
       <span class="note" id="kNote">${noteSaldo(s, m)}</span>
-      <span class="ieri" id="kStrL">${strLinea(st, s, m)}</span>
       <span class="ieri" id="kIeri">${saldoIeriHtml(st, mr, m)}</span></div>
     ${oggiCard(st, mr, m)}
     <div class="figs">
@@ -394,9 +393,10 @@ function monthView(st, Y, m) {
       <div><b id="kPre">${hm(s.prest)}</b><span>ore timbrate</span></div>
       <div><b id="kBuo">${s.buoni}</b><span>buoni pasto</span></div>
       <div><b id="kPrev">${s.prev ? hm(s.prev) : "0.00"}</b><span>saldo negativo mese prima</span></div>
+      <div><b id="kStr">${hm(s.str)}</b><span>straordinario (ore.minuti) · in busta paga di ${bustaDi(st.anno, m)}: <strong id="kStrD">${oreDec(s.str)}</strong> ore decimali</span></div>
       <div><b id="kPnr">${hm(s.prr)}</b><span>PNR da recuperare</span></div>
       <div class="wide"><span>giorni di rientro</span>${rientriPicker("m" + m, mm.rientri)}</div>
-      <div><span>ore in banca ore (h:mm)</span><input id="banca" class="tm" inputmode="numeric" placeholder="0:00" value="${mm.banca ? E.tm(mm.banca) : ""}" aria-label="Ore da trasferire in banca ore"></div>
+      <div style="grid-column:1 / -1"><span>ore in banca ore (h:mm)</span><input id="banca" class="tm" inputmode="numeric" placeholder="0:00" value="${mm.banca ? E.tm(mm.banca) : ""}" aria-label="Ore da trasferire in banca ore"></div>
     </div>
   </section>
   <ul class="alerts" id="alerts">${alertsOf(st, s, m)}</ul>
@@ -427,7 +427,7 @@ function noteSaldo(s, m) {
   if (!s.compilato) return "Mese non ancora compilato";
   if (s.sal < 0) return `Da recuperare: passa a ${m < 12 ? MESI[m].toLowerCase() : "gennaio"}`;
   if (s.banca > 0) return `${hm(s.banca)} in banca ore`;
-  return s.sal > 0 ? "" : "In pareggio";
+  return s.sal > 0 ? "Straordinario da liquidare" : "In pareggio";
 }
 function rowClass(r, x) { return [r.dov === 0 ? "off" : "", x.attn ? "attn" : "", x.grave ? "grave" : "", x.today ? "tod" : "", x.futuro ? "fut" : ""].filter(Boolean).join(" "); }
 function dayRow(st, r, x, ex, uso) {
@@ -481,7 +481,7 @@ function refreshMonth() {
   const cb = $("#compBox"); if (cb) cb.innerHTML = bustaQuiHtml(st, Y, m) + compensiHtml(st, mr, m);
   $("#kSal").textContent = s.compilato ? sgn(s.sal) : "—"; $("#kSal").parentElement.classList.toggle("neg", s.sal < 0);
   $("#kNote").textContent = noteSaldo(s, m); $("#kDov").textContent = hm(s.dov); $("#kPre").textContent = hm(s.prest);
-  $("#kBuo").textContent = s.buoni; $("#kPrev").textContent = s.prev ? hm(s.prev) : "0.00"; { const kl = $("#kStrL"); if (kl) kl.innerHTML = strLinea(st, s, m); } $("#kPnr").textContent = hm(s.prr);
+  $("#kBuo").textContent = s.buoni; $("#kPrev").textContent = s.prev ? hm(s.prev) : "0.00"; { const kl = $("#kStrL"); if (kl) kl.innerHTML = strLinea(st, s, m); const ks = $("#kStr"); if (ks) ks.textContent = hm(s.str); const kd = $("#kStrD"); if (kd) kd.textContent = oreDec(s.str); } $("#kPnr").textContent = hm(s.prr);
   const ka = $("#kAttn"); ka.disabled = !nAttn && !soloAttn; ka.innerHTML = `<i class="dot"></i>${nAttn ? `${nAttn} ${nAttn === 1 ? "giorno" : "giorni"} da controllare` : "Nessun giorno da controllare"}`;
   const oc = document.querySelector(".today"); if (oc) { const tmp = document.createElement("div"); tmp.innerHTML = oggiCard(st, mr, m); const nu = tmp.firstElementChild; const inp = oc.querySelector("input"); if (inp && document.activeElement === inp) { $("#kOggi").textContent = nu.querySelector("#kOggi").textContent; $("#kOggiN").textContent = nu.querySelector("#kOggiN").textContent; } else oc.replaceWith(nu); }
   $("#alerts").innerHTML = alertsOf(st, s, m);
